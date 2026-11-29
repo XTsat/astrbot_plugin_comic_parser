@@ -43,6 +43,7 @@ from ..domain import (
 from ..domain.constants import DRAIN_TIMEOUT
 from ..domain.models import ChannelSelfcheck
 from .estimate import http_size
+from .failure import classify_failure
 from .domain_race import (
     CACHE,
     DomainTiming,
@@ -691,11 +692,27 @@ class BaseChannel(ABC):
     def wrap_failure(self, exc: Exception) -> DownloadError:
         """把渠道内部异常翻译成面向用户的下载失败文案。
 
-        原始异常（英文、带域名与状态码）只进日志：群成员读到它也做不了什么，
-        真正能行动的是「换代理 / 换域名 / 过一会儿再试」这三句。
+        原始异常（英文、带域名与状态码）只进日志：群成员读到它也做不了什么。
+        用户能照做的是「哪一步坏了 + 下一步做什么」——所以先按异常族与状态码归类
+        （见 `core/failure.py`），认不出来才退回通用文案。
+
+        提示末尾会带上这一趟走的是直连还是代理：已经在用代理时再叫用户「开启代理」，
+        等于让他把同一个失败重放一遍。
         """
         logger.warning(f"[{PLUGIN_NAME}] {self.display_name} 下载失败：{exc}")
+        proxy, source = self.resolve_proxy()
+        hint = classify_failure(exc, proxy_in_use=bool(proxy))
+        if hint is None:
+            advice = (
+                "换一条代理线路后重发一次命令"
+                if proxy
+                else "开启该渠道的代理后重发一次命令"
+            )
+            return DownloadError(
+                f"{self.display_name} 下载失败：多半是图床限流或网络不通，{advice}；"
+                f"一直失败请检查站点域名是否还有效（这一趟走的是{source}）"
+            )
         return DownloadError(
-            f"{self.display_name} 下载失败：多半是图床限流或网络不通，"
-            "开启该渠道的代理后重发一次命令；一直失败请检查站点域名是否还有效"
+            f"{self.display_name} 下载失败：{hint.reason}。{hint.action}"
+            f"（这一趟走的是{source}）"
         )

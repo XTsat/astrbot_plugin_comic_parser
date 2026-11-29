@@ -2468,6 +2468,86 @@ def test_error_messages_actionable() -> None:
     )
 
 
+def test_failure_hint() -> None:
+    """失败文案要说清「哪一步坏了」：状态码 / 超时 / 域名 / 代理各回各的话。
+
+    原先所有异常都回同一句「多半是图床限流或网络不通」，用户开代理后照样失败——
+    真实原因（域名失效、站点 5xx、代理本身不通）全被这句话盖住了。
+    """
+    import socket as socket_mod
+
+    from astrbot_plugin_comic_parser.core import failure as failure_mod
+    from astrbot_plugin_comic_parser.core.channel import BaseChannel
+
+    class _Response:
+        def __init__(self, status_code: int) -> None:
+            self.status_code = status_code
+
+    class _HttpxError(Exception):
+        """httpx 的形状：状态码挂在 `response` 上，地址挂在 `request.url` 上。"""
+
+        def __init__(self, status_code: int) -> None:
+            super().__init__(f"HTTP {status_code}")
+            self.response = _Response(status_code)
+            self.request = SimpleNamespace(url="https://i.nhentai.net/1.jpg")
+
+    class _AiohttpError(Exception):
+        """aiohttp 的形状：状态码与主机名直接挂在异常上。"""
+
+        def __init__(self, status: int, host: str) -> None:
+            super().__init__(f"HTTP {status}")
+            self.status = status
+            self.host = host
+
+    def reason_of(exc: Exception, *, proxy: bool = False) -> str:
+        hint = failure_mod.classify_failure(exc, proxy_in_use=proxy)
+        return "" if hint is None else f"{hint.reason}｜{hint.action}"
+
+    limited = reason_of(_HttpxError(429))
+    check(
+        "失败归类：429 说是限流，并给出「等一等」",
+        "限流" in limited and "等几分钟" in limited,
+        limited,
+    )
+    down = reason_of(_AiohttpError(502, "e-hentai.org"))
+    check(
+        "失败归类：5xx 说是站点服务器出错",
+        "服务器出错" in down and "e-hentai.org" in down,
+        down,
+    )
+    blocked_direct = reason_of(_AiohttpError(403, "nhentai.net"))
+    blocked_proxy = reason_of(_AiohttpError(403, "nhentai.net"), proxy=True)
+    check(
+        "失败归类：已经走代理时不再叫用户「开启代理」",
+        "开启该渠道的代理" in blocked_direct
+        and "开启该渠道的代理" not in blocked_proxy,
+        f"{blocked_direct} / {blocked_proxy}",
+    )
+    timed_out = reason_of(TimeoutError("timed out"))
+    dns_failed = reason_of(socket_mod.gaierror(-2, "Name or service not known"))
+    check(
+        "失败归类：超时与域名失败各回各的话",
+        "超时" in timed_out and "域名" in dns_failed,
+        f"{timed_out} / {dns_failed}",
+    )
+    check(
+        "失败归类：认不出来的异常仍退回通用文案",
+        failure_mod.classify_failure(ValueError("boom"), proxy_in_use=False) is None,
+        "ValueError 不该被猜成网络问题",
+    )
+
+    channel = SimpleNamespace(
+        display_name="NHENTAI",
+        resolve_proxy=lambda **kwargs: ("http://127.0.0.1:7890", "代理"),
+    )
+    message = str(BaseChannel.wrap_failure(channel, _AiohttpError(403, "nhentai.net")))
+    check(
+        "失败文案：说清哪一步坏了、走的是哪条线路",
+        "nhentai.net" in message and "这一趟走的是代理" in message,
+        message,
+    )
+
+
 def test_help_text_config_names() -> None:
     """帮助文案里「」引用的配置名必须与 schema description 一致。
 
@@ -4119,6 +4199,7 @@ def main() -> int:
     test_changelog_wording()
     test_exception_specificity()
     test_error_messages_actionable()
+    test_failure_hint()
     test_help_text_config_names()
     test_metadata_consistency()
     test_view_i18n_keys()
