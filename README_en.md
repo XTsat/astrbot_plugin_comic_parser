@@ -211,6 +211,9 @@ A JM field search can only target one field at a time. When extra keywords, mult
 
 ### Sessions and limits
 
+<details>
+<summary>Sessions and limits (6 options)</summary>
+
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | Whitelist sessions (`whitelist`) | list | empty | When non-empty, only these sessions may download or search; takes priority over the blacklist |
@@ -219,6 +222,8 @@ A JM field search can only target one field at a time. When extra keywords, mult
 | Blacklist scope (`id_blacklist_actions`) | list | see default value | Checkboxes: download / info / cover, tick what the blacklist blocks; download and cover are ticked by default |
 | Blacklist reply (`id_blacklist_message`) | text | see default value | The sentence sent when a hit is blocked; replace it entirely. `{id}` is the work ID, `{action}` the blocked operation (download / info / cover), `{channel}` the channel name |
 | Debounce seconds (`debounce_interval`) | int | 60 | Ignores repeated requests for the same comic within this window; 0 disables it |
+
+</details>
 
 > One shared list covers every channel; use `channel:ID` only when the same ID must be blocked on one site (`jm`, `nh`, `pica`, `hm`, `ssmh`, `eh`).
 
