@@ -3,21 +3,25 @@
  * 组织顺序：token → 基础与控件 → 外壳 → 通用件 → 打码测试（工作台）→ 文档型页。
  * 硬约束（沙箱 iframe 里必须成立）：
  *   · 只靠 data-theme 切换亮/暗，颜色一律走变量，禁止在组件里写死色值；
+ *   · 配色分两档：结构色（背景 / 表面 / 正文 / 次要文字 / 边框）取 Dashboard 注入的
+ *     --astrbot-color-*，跟随用户主题配色；功能色（强调、通过 / 警告 / 失败、画布）是
+ *     这一页自己的视觉语义，自己定，亮暗各给一份。
  *   · 页面高度链不能断：body/#panes/.pane 每一层都要 min-height:0 才能把「比内容矮」的
  *     高度传给内部滚动区，否则测试页那种「各栏自己滚」的布局会反过来撑长整页。
  */
 
 /* ============================ 1. token ============================ */
 :root {
-  /* 底层色 */
-  --bg: #f4f6f9;
-  --panel: #ffffff;
+  /* 结构色跟宿主：宿主没有对应 token 时退回括号里的本页兜底值 */
+  --bg: var(--astrbot-color-background, #f4f6f9);
+  --panel: var(--astrbot-color-surface, #ffffff);
+  --line: var(--astrbot-color-border, #dde3ec);
+  --text: var(--astrbot-color-text, #1e2430);
+  --muted: var(--astrbot-color-text-secondary, #5f6b7c);
+  /* 次级底色与强调描边：宿主只给了一个 border token，这两档层次留在本页自己定 */
   --panel-2: #eef1f5;
   --panel-3: #e6ebf2;
-  --line: #dde3ec;
   --line-strong: #c3cbd8;
-  --text: #1e2430;
-  --muted: #5f6b7c;
   /* 强调与语义色 */
   --accent: #2f6fe4;
   --accent-hover: #2a63cd;
@@ -38,7 +42,7 @@
   /* 画布与浮层 */
   --canvas: #f7f9fc;
   --canvas-line: #e9edf3;
-  --toast-bg: #ffffff;
+  --toast-bg: var(--astrbot-color-surface, #ffffff);
   --shadow: rgba(15, 23, 42, .12);
   --shadow-pop: 0 8px 28px rgba(15, 23, 42, .16);
   /* 形状与节奏 */
@@ -64,14 +68,14 @@
 
 [data-theme="dark"] {
   /* 暗色下卡片靠一层略亮的描边把自己从页面底色里分出来，纯靠底色差看不出边界 */
-  --bg: #14161a;
-  --panel: #1c1f26;
+  --bg: var(--astrbot-color-background, #14161a);
+  --panel: var(--astrbot-color-surface, #1c1f26);
+  --line: var(--astrbot-color-border, #2e323d);
+  --text: var(--astrbot-color-text, #e6e8ee);
+  --muted: var(--astrbot-color-text-secondary, #c0cadb);   /* 暗色兜底值要显著亮于色卡默认：11-12px 小字否则糊在背景里 */
   --panel-2: #23262f;
   --panel-3: #2b2f3a;
-  --line: #2e323d;
   --line-strong: #3d434f;
-  --text: #e6e8ee;
-  --muted: #c0cadb;   /* 暗色下辅助文字要显著亮于色卡默认值：11-12px 的小字否则糊在背景里 */
   --accent: #6ea8fe;
   --accent-hover: #8ab9ff;
   --on-accent: #10151d;
@@ -90,7 +94,7 @@
   --on-bad: #2a1010;
   --canvas: #171a20;
   --canvas-line: #262b34;
-  --toast-bg: #2a2f39;
+  --toast-bg: var(--astrbot-color-surface, #2a2f39);
   --shadow: rgba(0, 0, 0, .5);
   --shadow-pop: 0 8px 28px rgba(0, 0, 0, .55);
 }
