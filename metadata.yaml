@@ -5,6 +5,7 @@ short_desc: 多渠道漫画下载与搜索
 version: v0.10.1
 author: XTsat
 repo: https://github.com/XTsat/astrbot_plugin_comic_parser
+category: media
 tags:
   - 漫画
   - 下载
