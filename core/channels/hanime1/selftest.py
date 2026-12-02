@@ -28,12 +28,37 @@ def _install_astrbot_stub() -> None:
     """给渠道代码一个假的 `astrbot.api`：自测只验下载，不必拉起整个 AstrBot。"""
     if "astrbot.api" in sys.modules:
         return
-    import logging
     import types
 
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    class _StderrLogger:
+        """AstrBot 之外的日志替身：直接写 stderr，不引入标准库 logging。
+
+        插件运行路径只认 `astrbot.api` 的 logger（见 docs/code.md），这里只是让
+        自测 / 探针在没有 AstrBot 时也能看到与运行时同级的日志。
+        """
+
+        _LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+        def __init__(self, threshold: str = "INFO") -> None:
+            self._min = self._LEVELS.index(threshold)
+
+        def _emit(self, level: str, message: object) -> None:
+            if self._LEVELS.index(level) >= self._min:
+                print(f"[{level}] {message}", file=sys.stderr)
+
+        def debug(self, message: object, *args: object, **kwargs: object) -> None:
+            self._emit("DEBUG", message)
+
+        def info(self, message: object, *args: object, **kwargs: object) -> None:
+            self._emit("INFO", message)
+
+        def warning(self, message: object, *args: object, **kwargs: object) -> None:
+            self._emit("WARNING", message)
+
+        def error(self, message: object, *args: object, **kwargs: object) -> None:
+            self._emit("ERROR", message)
     api_module = types.ModuleType("astrbot.api")
-    api_module.logger = logging.getLogger("hanime1-selftest")
+    api_module.logger = _StderrLogger()
     astrbot_module = types.ModuleType("astrbot")
     astrbot_module.api = api_module
     sys.modules["astrbot"] = astrbot_module

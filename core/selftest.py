@@ -39,10 +39,35 @@ def _install_astrbot_stub() -> None:
     """
     if "astrbot.api" in sys.modules:
         return
-    import logging
     import types
 
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+    class _StderrLogger:
+        """AstrBot 之外的日志替身：直接写 stderr，不引入标准库 logging。
+
+        插件运行路径只认 `astrbot.api` 的 logger（见 docs/code.md），这里只是让
+        自测 / 探针在没有 AstrBot 时也能看到与运行时同级的日志。
+        """
+
+        _LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+        def __init__(self, threshold: str = "WARNING") -> None:
+            self._min = self._LEVELS.index(threshold)
+
+        def _emit(self, level: str, message: object) -> None:
+            if self._LEVELS.index(level) >= self._min:
+                print(f"[{level}] {message}", file=sys.stderr)
+
+        def debug(self, message: object, *args: object, **kwargs: object) -> None:
+            self._emit("DEBUG", message)
+
+        def info(self, message: object, *args: object, **kwargs: object) -> None:
+            self._emit("INFO", message)
+
+        def warning(self, message: object, *args: object, **kwargs: object) -> None:
+            self._emit("WARNING", message)
+
+        def error(self, message: object, *args: object, **kwargs: object) -> None:
+            self._emit("ERROR", message)
 
     def module(name: str, **attrs: object) -> types.ModuleType:
         mod = types.ModuleType(name)
@@ -82,7 +107,8 @@ def _install_astrbot_stub() -> None:
         return lambda cls: cls
 
     module("astrbot")
-    module("astrbot.api", logger=logging.getLogger("core-selftest"), AstrBotConfig=dict)
+    logger = _StderrLogger()
+    module("astrbot.api", logger=logger, AstrBotConfig=dict)
     module(
         "astrbot.api.star",
         Star=_Star,
@@ -4092,31 +4118,33 @@ def test_janitor_and_health_runtime() -> None:
 
 
 def test_logging_rules() -> None:
-    """日志规范守卫：插件代码不得引入 logging/loguru，且 logger 调用必须带插件前缀。
+    """日志规范守卫：全仓不得引入 logging/loguru，且 logger 调用必须带插件前缀。
 
     用 AST 而不是 grep：grep 会被多行调用、字符串里的同名文本误判，也会漏掉
-    `import logging as x` 这类写法。自测脚本本身在装 astrbot 桩时允许 import logging
-    （那是测试环境的替身，不是插件运行路径），所以这里只扫 core/domain/utils/main.py
-    且跳过 *_selftest.py 与 selftest.py。
+    `import logging as x` 这类写法。两条检查的范围不同——import 禁令扫全仓
+    （含 scripts/ 里的探针与各类 selftest：脱离 AstrBot 时日志一律走 stderr 替身），
+    前缀要求只针对插件运行路径（main.py 与 core/domain/utils，自测脚本不算）。
     """
     import ast
 
     root = PLUGIN_ROOT
-    targets = [root / "main.py"]
+    import_targets = [root / "main.py"]
+    for sub in ("core", "domain", "utils", "scripts"):
+        import_targets.extend((root / sub).rglob("*.py"))
+    prefix_targets = [root / "main.py"]
     for sub in ("core", "domain", "utils"):
-        targets.extend((root / sub).rglob("*.py"))
+        prefix_targets.extend((root / sub).rglob("*.py"))
 
     forbidden: list[str] = []
     no_prefix: list[str] = []
-    for path in targets:
+    for path in import_targets:
         rel = path.relative_to(root).as_posix()
-        if rel.endswith("selftest.py"):
-            continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except SyntaxError as exc:
             forbidden.append(f"{rel}: 语法错误 {exc}")
             continue
+        check_prefix = path in prefix_targets and not rel.endswith("selftest.py")
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -4134,7 +4162,7 @@ def test_logging_rules() -> None:
                     and func.value.id == "logger"
                 ):
                     continue
-                if not node.args:
+                if not check_prefix or not node.args:
                     continue
                 rendered = ast.unparse(node.args[0])
                 if "PLUGIN_NAME" not in rendered:
@@ -4153,7 +4181,7 @@ def test_logging_rules() -> None:
     import tokenize
 
     type_ignores: list[str] = []
-    for path in targets:
+    for path in prefix_targets:
         rel = path.relative_to(root).as_posix()
         if rel.endswith("selftest.py"):
             continue
