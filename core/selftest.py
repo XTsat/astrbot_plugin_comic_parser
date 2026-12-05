@@ -1545,7 +1545,7 @@ def test_config_sync() -> None:
 
 
 def test_changelog_folding() -> None:
-    """CHANGELOG 折叠结构：展开区只留 [Unreleased] + 最近 3 个版本段。
+    """CHANGELOG 折叠结构：展开区只留 [Unreleased] + 最近 5 个版本段。
 
     规范把折叠列为发版动作的一部分。发版时手一抖（折多一个、把 [Unreleased] 也折了、
     或忘了加分隔说明）用户就得多点一次才看得到上一版差异，而这种错不会让任何测试变红。
@@ -1566,8 +1566,8 @@ def test_changelog_folding() -> None:
     folded = re.findall(r"<summary>(v[\d.]+) \((\d{4}-\d{2}-\d{2})\)", text)
 
     check(
-        "CHANGELOG：展开区是最近 3 个版本段",
-        len(expanded) == 3,
+        "CHANGELOG：展开区是最近 5 个版本段",
+        len(expanded) == 5,
         f"实际 {len(expanded)} 个: {[v for v, _ in expanded]}",
     )
     check("CHANGELOG：更早的版本已折叠", bool(folded), f"折叠 {len(folded)} 个")
