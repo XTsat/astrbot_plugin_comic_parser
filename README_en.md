@@ -41,6 +41,7 @@
 - **Group files**: finished files go into the target folder of the group's files; when a filename is rejected, the plugin retries with a neutral name containing only the ID
 - **Comic downloader panel** (plugin details page): four tabs — censoring test, model downloads, status (including the channel check) and settings — sharing the same implementation as the chat commands
 - **Maintenance commands**: `/comic test` (visits every channel and checks dependencies plus config conflicts), `/comic stats` (download counters) and `/comic clean` (removes expired temporary artefacts), all admin-only
+- **Let the model download for you** (optional): with "AI tools" enabled, say "search XX", "download result 2" or "download this link" and the model calls the search and download tools; a clear request starts right away, an unclear one asks for confirmation first, and the finished file is sent as usual
 
 ## Commands
 
@@ -135,6 +136,16 @@ Examples:
 /jm 123456 章节 1-20                       # only the first 20 chapters
 /jm 123456 pdf                            # export this one as PDF; the settings stay unchanged
 ```
+
+#### AI tools (optional)
+
+On an AstrBot build with model tools (function-calling), enable "AI tools" in the settings and talk to the bot in plain language:
+
+- "search <keyword>" — the model calls search and returns a numbered list
+- "download result 2" / "download this link" — a clear target starts at once; an unclear one asks for confirmation first
+- finished files are still sent by the plugin; `/comic status` lists the job and `/comic stop` cancels it
+
+Off by default; AI-triggered downloads obey the same whitelist / blacklist, work-ID blacklist and debounce rules.
 
 ## Configuration
 
@@ -393,6 +404,24 @@ The anime presets are trained on anime / doujin art only, so they recall clearly
 | Search cooldown (`cooldown`) | int | 3 | Minimum seconds between two searches in the same session; 0 disables the limit |
 | Auto-proxy retry on timeout (`auto_proxy`) | bool | true | Retries a timed-out channel once through the global proxy; has no effect without one |
 | Extra time for auto-proxy retry (`auto_proxy_timeout`) | int | 15 | The retry has its own time budget and does not consume the per-channel timeout |
+
+</details>
+
+### AI tools
+
+<details>
+<summary>AI tools (8 items)</summary>
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| Enable AI tools (`enable`) | bool | false | Master switch; when off the model does not see the tools and normal commands are unaffected |
+| Allow AI download (`download`) | bool | true | When off the model can search but cannot start a download |
+| Allow AI search (`search`) | bool | true | When off the model cannot search comics |
+| Allow AI rankings (`ranking`) | bool | false | When off the model cannot fetch rankings |
+| Confirm before download (`require_confirm`) | bool | true | An unclear target returns a confirmation token first and downloads after the user agrees |
+| Skip confirm when obvious (`skip_confirm_when_obvious`) | bool | true | An explicit download request with a clear target starts right away, saving a round trip |
+| Confirmation TTL (seconds) (`confirm_ttl`) | int | 180 | How long a pending download token stays valid; it must be restarted after expiry |
+| Max results returned (`max_results`) | int | 5 | How many search hits are returned to the model; too many crowd the context |
 
 </details>
 

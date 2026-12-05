@@ -3,6 +3,7 @@
 依赖方向单向：`main.py → core → utils / domain`；`utils → domain`；`domain` 不依赖任何人。
 """
 
+from .agent_tools import PendingDownloads, PreparedDownload
 from .channel import BaseChannel, CancelToken
 from .cover import CoverResult, CoverService
 from .domain_race import DomainTiming
@@ -51,6 +52,8 @@ from .stats import (
 from .task import DownloadOutcome, DownloadTask, active_work_dirs
 
 __all__ = [
+    "PendingDownloads",
+    "PreparedDownload",
     "AccessGuard",
     "BlockedWork",
     "IdBlacklist",

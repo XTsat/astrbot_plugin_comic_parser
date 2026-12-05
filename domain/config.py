@@ -31,6 +31,14 @@ from .constants import (
     DEFAULT_FILENAME_MAX_LENGTH,
     DEFAULT_FILENAME_TEMPLATE,
     DEFAULT_GROUP_FILE_FOLDER,
+    DEFAULT_LLM_CONFIRM_TTL,
+    DEFAULT_LLM_DOWNLOAD,
+    DEFAULT_LLM_ENABLED,
+    DEFAULT_LLM_MAX_RESULTS,
+    DEFAULT_LLM_RANKING,
+    DEFAULT_LLM_REQUIRE_CONFIRM,
+    DEFAULT_LLM_SEARCH,
+    DEFAULT_LLM_SKIP_WHEN_OBVIOUS,
     DEFAULT_ID_BLACKLIST_ACTIONS,
     DEFAULT_ID_BLACKLIST_MESSAGE,
     ID_BLACKLIST_ACTIONS,
@@ -81,6 +89,8 @@ from .constants import (
     DEFAULT_SEARCH_TIMEOUT,
     DEFAULT_SEGMENT_TIMEOUT,
     FILENAME_LENGTH_RANGE,
+    LLM_CONFIRM_TTL_RANGE,
+    LLM_MAX_RESULTS_LIMIT,
     FILENAME_TEMPLATES,
     NSFW_IMGSZ_RANGE,
     NSFW_MODEL_PRESETS,
@@ -230,6 +240,15 @@ class PluginSettings:
     search_cooldown: int = DEFAULT_SEARCH_COOLDOWN
     search_auto_proxy: bool = DEFAULT_SEARCH_AUTO_PROXY
     search_auto_proxy_timeout: int = DEFAULT_SEARCH_AUTO_PROXY_TIMEOUT
+    # AI 工具（LLM function-calling）：默认关闭，避免模型在用户没要求时下载
+    llm_enabled: bool = DEFAULT_LLM_ENABLED
+    llm_download: bool = DEFAULT_LLM_DOWNLOAD
+    llm_search: bool = DEFAULT_LLM_SEARCH
+    llm_ranking: bool = DEFAULT_LLM_RANKING
+    llm_require_confirm: bool = DEFAULT_LLM_REQUIRE_CONFIRM
+    llm_skip_confirm_when_obvious: bool = DEFAULT_LLM_SKIP_WHEN_OBVIOUS
+    llm_confirm_ttl: int = DEFAULT_LLM_CONFIRM_TTL
+    llm_max_results: int = DEFAULT_LLM_MAX_RESULTS
     # 排行榜：独立成一组；窗口是跨渠道统一词汇，各渠道只能实现自己有的那几档
     ranking_enabled: bool = DEFAULT_RANKING_ENABLED
     ranking_default_board: str = DEFAULT_RANKING_BOARD
@@ -296,6 +315,7 @@ class PluginSettings:
         access = _section(data, "access")
         probe = _section(data, "probe")
         search = _section(data, "search")
+        llm = _section(data, "llm")
         image_search = _section(data, "image_search")
         ranking = _section(data, "ranking")
         ranking_image = ranking.get("image")
@@ -570,6 +590,36 @@ class PluginSettings:
                     minimum=1,
                 ),
                 120,
+            ),
+            llm_enabled=_as_bool(llm.get("enable"), DEFAULT_LLM_ENABLED),
+            llm_download=_as_bool(llm.get("download"), DEFAULT_LLM_DOWNLOAD),
+            llm_search=_as_bool(llm.get("search"), DEFAULT_LLM_SEARCH),
+            llm_ranking=_as_bool(llm.get("ranking"), DEFAULT_LLM_RANKING),
+            llm_require_confirm=_as_bool(
+                llm.get("require_confirm"), DEFAULT_LLM_REQUIRE_CONFIRM
+            ),
+            llm_skip_confirm_when_obvious=_as_bool(
+                llm.get("skip_confirm_when_obvious"),
+                DEFAULT_LLM_SKIP_WHEN_OBVIOUS,
+            ),
+            llm_confirm_ttl=min(
+                max(
+                    _as_int(
+                        llm.get("confirm_ttl"),
+                        DEFAULT_LLM_CONFIRM_TTL,
+                        minimum=LLM_CONFIRM_TTL_RANGE[0],
+                    ),
+                    LLM_CONFIRM_TTL_RANGE[0],
+                ),
+                LLM_CONFIRM_TTL_RANGE[1],
+            ),
+            llm_max_results=min(
+                _as_int(
+                    llm.get("max_results"),
+                    DEFAULT_LLM_MAX_RESULTS,
+                    minimum=1,
+                ),
+                LLM_MAX_RESULTS_LIMIT,
             ),
             ranking_enabled=_as_bool(
                 ranking.get("enable"), DEFAULT_RANKING_ENABLED

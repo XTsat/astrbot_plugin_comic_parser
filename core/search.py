@@ -625,6 +625,18 @@ class SearchService:
         await self._fill_visible_page_counts(session)
         return self._render_session(session)
 
+    def preview_entries(
+        self, session_id: str, limit: int
+    ) -> list[tuple[str, "SearchItem"]]:
+        """按展示顺序取最近一次列表的前 N 条，供 AI 工具回话；不改变会话状态。"""
+        session = self._sessions.get(session_id)
+        if session is None:
+            return []
+        if time.monotonic() - session.stored_at > SEARCH_RESULT_TTL:
+            self._sessions.pop(session_id, None)
+            return []
+        return list(session.entries[: max(1, int(limit))])
+
     def resolve_index(
         self, session_id: str, token: str
     ) -> tuple[BaseChannel, str] | None:

@@ -28,6 +28,7 @@ AstrBot 插件是 `Star` 子类 + 装饰器（指令组、事件监听、过滤�
 - **封面交付（可选能力）**：下载成功后可单独发一张封面；打开「给封面打码」用本地 NSFW 模型只糊掉裸露部位，模型缺失时**不发封面**（绝不发未打码的图），被平台拦下会自动整张重糊重发；支持封面自动撤回
 - **面板（views/panel）**：插件详情页里的五个标签——打码测试、模型下载、渠道测试、状态、设置；与聊天命令共用同一套业务实现（`core/probe.py`、`core/panel.py`），不各写一份
 - **维护命令**：`/comic 测试`（实访各渠道 + 查依赖与配置冲突）、`/comic 统计`（累计落盘 + 本次运行增量）、`/comic 清理`（清掉按现有配置已过期的临时产物），三条都限管理员
+- **AI 工具（可选）**：开启后模型可用自然语言调用 `comic_search` / `comic_download` / `comic_download_index` / `comic_confirm` 搜索与下载；目标明确时跳过确认，其余先回确认令牌，真正的下载仍走命令层同一条链路
 
 底板参考（只借形态，不复制代码）：配置底板与「白/黑名单 + 防抖 + 超时重试 + `template_list` 渠道模板」的思路参考同类 AstrBot 解析插件；ZIP/PDF 打包与加密行为参考同类漫画下载插件。下载方向与它们都不同，判断取舍时以「下载为主、搜索为辅」为准。
 
@@ -65,7 +66,7 @@ Python **3.12+**（AstrBot ≥ v4.14.7 的运行要求）。依赖只进 `requir
 - **schema 是扁平字典**：顶层 key 即配置项 key，禁止 `fields`/`schemaVersion` 之类自造外壳——套错外壳 = 一个配置项都不生成，也不报错。
 - **用户数据只能落插件数据目录** `astrbot/data/plugin_data/<插件名>/`（`StarTools.get_data_dir()`）；**禁止写进插件自身目录**——更新/重装会覆盖插件目录，数据直接丢。
 - 新增或修改配置项必须**三处同步**：`_conf_schema.json` + 代码读取 + README 配置表。
-- **本项目**顶层分九组：`channels` / `access` / `download` / `packing` / `cover` / `probe` / `search` / `image_search` / `ranking`；逐项清单与各渠道私有字段的归属见 [`agent-docs/config.md`](agent-docs/config.md) 的「本项目配置项」。
+- **本项目**顶层分十组：`channels` / `access` / `download` / `packing` / `cover` / `probe` / `search` / `image_search` / `ranking` / `llm`；逐项清单与各渠道私有字段的归属见 [`agent-docs/config.md`](agent-docs/config.md) 的「本项目配置项」。
 - 让用户选模型用 `_special: "select_provider"`，**留空 = 当前会话的对话模型**；解析见 [`agent-docs/llm.md`](agent-docs/llm.md)。
 - 依赖新版才有的字段或能力（如 `views` 的 ChatUI target）时，必须在 `metadata.yaml` 的 `astrbot_version` 写下限——旧版对未知字段**静默忽略**，填了不生效且不报错。
 - **页面显示名**：独立插件页的侧边栏 / 悬停卡片 / 详情页标题只认 `metadata.yaml` 的 `views[].title`，**不声明就回落成页面目录名**；目录名不像给人看的名词时声明一条最小 `views`（`name` 必须等于目录名）。`views` 自 AstrBot 4.30.0 起才被读取，更早版本静默回落、页面与功能照常，属纯显示降级，不必因此抬高 `astrbot_version`。细则见 [`agent-docs/metadata.md`](agent-docs/metadata.md)。

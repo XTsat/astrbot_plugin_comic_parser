@@ -1135,6 +1135,71 @@
       }
     }
   },
+  "llm": {
+    "type": "object",
+    "description": "AI 工具",
+    "hint": "让聊天里的模型调用插件能力：搜漫画、按链接或渠道 ID 下载。默认关闭；开启后模型只在用户明确要求时触发，下载前可能需要确认。",
+    "items": {
+      "enable": {
+        "type": "bool",
+        "description": "启用 AI 工具",
+        "hint": "总开关；关闭时 comic_* 工具不出现，普通命令下载不受影响",
+        "default": false
+      },
+      "download": {
+        "type": "bool",
+        "description": "允许 AI 下载",
+        "hint": "关闭后模型只能搜索，不能发起下载",
+        "default": true
+      },
+      "search": {
+        "type": "bool",
+        "description": "允许 AI 搜索",
+        "hint": "关闭后模型不能搜索漫画",
+        "default": true
+      },
+      "ranking": {
+        "type": "bool",
+        "description": "允许 AI 看榜单",
+        "hint": "预留给榜单工具；关闭后模型不能取榜单",
+        "default": false
+      },
+      "require_confirm": {
+        "type": "bool",
+        "description": "下载前需要确认",
+        "hint": "目标不明确时先回确认令牌，用户同意后再下载",
+        "default": true
+      },
+      "skip_confirm_when_obvious": {
+        "type": "bool",
+        "description": "显而易见时跳过确认",
+        "hint": "用户明确说了下载、且目标确定（链接或渠道:ID）时直接开始，省一次往返",
+        "default": true
+      },
+      "confirm_ttl": {
+        "type": "int",
+        "description": "确认有效期（秒）",
+        "hint": "待确认下载的令牌多久过期；过期后需重新发起",
+        "default": 180,
+        "slider": {
+          "min": 30,
+          "max": 1800,
+          "step": 30
+        }
+      },
+      "max_results": {
+        "type": "int",
+        "description": "返回给模型的条数上限",
+        "hint": "搜索结果回给模型多少条；太多会挤占上下文",
+        "default": 5,
+        "slider": {
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
+      }
+    }
+  },
   "image_search": {
     "type": "object",
     "description": "搜图",

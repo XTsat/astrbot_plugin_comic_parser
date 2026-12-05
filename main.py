@@ -48,6 +48,8 @@ from .core import (
     OUTCOME_OK,
     OUTCOME_PAUSED,
     PanelService,
+    PendingDownloads,
+    PreparedDownload,
     RankingCardRenderer,
     RankingService,
     SearchService,
@@ -118,6 +120,9 @@ from .domain.constants import (
     PLUGIN_NAME,
     PLUGIN_REPO,
     PLUGIN_VERSION,
+    LLM_DOWNLOAD_NEGATIONS,
+    LLM_DOWNLOAD_WORDS,
+    LLM_TOOL_NAMES,
     PROGRESS_MIN_INTERVAL,
     PROGRESS_REACTIONS,
     PROGRESS_STALL_INTERVAL,
@@ -613,6 +618,9 @@ class ComicParserPlugin(Star):
         # 作品黑名单要按渠道认 ID 与链接，所以排在渠道之后建
         self.id_blacklist = IdBlacklist.from_settings(self.settings, self.channels)
         self.search_service = SearchService(self.channels, self.settings)
+        # AI 工具：待确认下载队列；后台任务的强引用集合，避免任务被垃圾回收
+        self.pending = PendingDownloads(self.settings.llm_confirm_ttl)
+        self._tool_tasks: set[asyncio.Task[None]] = set()
         self.ranking_service = RankingService(self.channels, self.settings)
         # 本会话最近一次列表是谁出的（search / ranking）：序号下载与翻页按它决定先问谁
         self._index_source: dict[str, str] = {}
@@ -713,6 +721,7 @@ class ComicParserPlugin(Star):
         放后台任务里：几十 MB 的安装与下载不该拖住插件加载，也不该挡住其它命令。
         打码默认关闭，只有「发封面」与「给封面打码」都开着才需要准备。
         """
+        await self._sync_llm_tools()
         if not self._needs_censor_runtime():
             return
         logger.info(f"[{PLUGIN_NAME}] 封面打码已开启，检查运行时依赖与权重")
@@ -1794,6 +1803,25 @@ class ComicParserPlugin(Star):
                 yield result
             return
 
+        async for result in self._run_download(
+            event, channel, comic_id, pack_format, chapter_spec
+        ):
+            yield result
+
+    async def _run_download(
+        self,
+        event: AstrMessageEvent,
+        channel: BaseChannel,
+        comic_id: str,
+        pack_format: str | None,
+        chapter_spec: ChapterSpec | None,
+    ) -> AsyncGenerator[MessageEventResult, None]:
+        """单本下载的执行段：命令与 AI 工具共用同一套调度、进度与交付。
+
+        单独抽出来是为了让 LLM 工具能在后台复用整条链路：工具只发起，真正下载、
+        发文件、记统计都在这里完成，不各写一份。
+        """
+        session_id = str(getattr(event, "unified_msg_origin", "") or "")
         # 记下这次要下的东西：之后不管是暂停、重载还是失败，`/comic retry` 都能原样重放
         self._remember_request(
             session_id,
@@ -1903,6 +1931,398 @@ class ComicParserPlugin(Star):
             # 暂停/取消时表情停在「下载中」，别贴个锤子吓人
             if result_state != "paused":
                 await self._react(event, "done" if result_state == "ok" else "fail")
+
+    # ==================== AI 工具（LLM function-calling）====================
+
+    async def _sync_llm_tools(self) -> None:
+        """按配置启用/停用 comic_* 工具；旧版 AstrBot 没有这对方法时静默跳过。"""
+        activate = getattr(self.context, "activate_llm_tool_async", None)
+        deactivate = getattr(self.context, "deactivate_llm_tool_async", None)
+        wanted = {
+            "comic_search": self.settings.llm_enabled and self.settings.llm_search,
+            "comic_download": self.settings.llm_enabled and self.settings.llm_download,
+            "comic_download_index": (
+                self.settings.llm_enabled and self.settings.llm_download
+            ),
+            "comic_confirm": self.settings.llm_enabled and self.settings.llm_download,
+        }
+        for name in LLM_TOOL_NAMES:
+            try:
+                if wanted.get(name):
+                    if callable(activate):
+                        await activate(name)
+                elif callable(deactivate):
+                    await deactivate(name)
+            except Exception as exc:  # 工具开关是增强项，失败不影响插件主功能
+                logger.debug(
+                    f"[{PLUGIN_NAME}] 同步 AI 工具 {name} 状态失败（忽略）: {exc}"
+                )
+
+    def _llm_tool_ready(self, kind: str) -> str | None:
+        """工具是否可用；不可用时返回一句可直接转述的说明。"""
+        if not self.settings.llm_enabled:
+            return "ℹ️ AI 工具未启用：请管理员在插件配置的「AI 工具」里打开总开关"
+        allowed = {
+            "search": self.settings.llm_search,
+            "download": self.settings.llm_download,
+            "ranking": self.settings.llm_ranking,
+        }.get(kind, False)
+        if not allowed:
+            labels = {"search": "搜索", "download": "下载", "ranking": "榜单"}
+            return f"ℹ️ 管理员关闭了 AI 的{labels.get(kind, '这项')}能力"
+        return None
+
+    @staticmethod
+    def _tool_session(event: AstrMessageEvent) -> str:
+        return str(getattr(event, "unified_msg_origin", "") or "")
+
+    def _tool_pack_format(self, raw: str) -> tuple[str | None, str | None]:
+        """把工具传的格式词收成规范格式；不认识就返回错误文案。"""
+        value = (raw or "").strip().lower()
+        if not value:
+            return None, None
+        fmt = PACK_FORMAT_ALIASES.get(value)
+        if fmt is None:
+            return None, f"❌ 不认识的格式：{raw}；可用 {' / '.join(PACK_FORMATS)}"
+        return fmt, None
+
+    def _tool_chapters(
+        self, raw: str
+    ) -> tuple[str | None, ChapterSpec | None, str | None]:
+        """解析工具传的章节范围；空表示沿用配置默认。"""
+        text = (raw or "").strip()
+        if not text:
+            return None, None, None
+        try:
+            spec = ChapterSpec.parse(text)
+        except ChapterError as exc:
+            return None, None, f"❌ {exc}"
+        return spec.text, spec, None
+
+    def _resolve_tool_target(
+        self, target: str, channel_hint: str = ""
+    ) -> tuple[BaseChannel, str] | str:
+        """把工具的 target 解析成（渠道, 规范 ID）；解析不了返回错误文案。"""
+        raw = (target or "").strip()
+        if not raw:
+            return "❌ 需要作品链接，或「渠道:ID」形式的作品 ID"
+        if channel_hint and not raw.startswith(("http://", "https://")):
+            channel = self._commands.get(channel_hint.strip().lower())
+            if channel is None:
+                return f"❌ 没有这个渠道：{channel_hint}"
+            try:
+                channel.ensure_available()
+                return channel, channel.normalize_id(raw)
+            except PluginError as exc:
+                return f"❌ {exc}"
+        resolved = resolve_link(self.channels, raw)
+        if resolved is not None:
+            channel, comic_id = resolved
+            try:
+                channel.ensure_available()
+                return channel, channel.normalize_id(comic_id)
+            except PluginError as exc:
+                return f"❌ {exc}"
+        head, sep, rest = raw.partition(":")
+        if sep and rest.strip():
+            channel = self._commands.get(head.strip().lower())
+            if channel is None:
+                return f"❌ 没有这个渠道：{head.strip()}"
+            try:
+                channel.ensure_available()
+                return channel, channel.normalize_id(rest.strip())
+            except PluginError as exc:
+                return f"❌ {exc}"
+        head, sep, rest = raw.partition(" ")
+        if sep and rest.strip() and head.strip().lower() in self._commands:
+            channel = self._commands[head.strip().lower()]
+            try:
+                channel.ensure_available()
+                return channel, channel.normalize_id(rest.strip())
+            except PluginError as exc:
+                return f"❌ {exc}"
+        return (
+            "❌ 裸 ID 判断不了站点：请给完整作品链接，或写成「渠道:ID」"
+            "（如 jmcomic:123456）"
+        )
+
+    def _obvious_download_intent(self, event: AstrMessageEvent) -> bool:
+        """用户是否明确要求下载：读原始消息，而不是信任模型的判断。"""
+        text = str(getattr(event, "message_str", "") or "")
+        if not text:
+            return False
+        compact = text.replace(" ", "")
+        if any(word in compact for word in LLM_DOWNLOAD_NEGATIONS):
+            return False
+        return any(word in compact for word in LLM_DOWNLOAD_WORDS)
+
+    def _tool_should_skip_confirm(self, event: AstrMessageEvent) -> bool:
+        if not self.settings.llm_require_confirm:
+            return True
+        return bool(
+            self.settings.llm_skip_confirm_when_obvious
+            and self._obvious_download_intent(event)
+        )
+
+    def _start_background_download(
+        self, event: AstrMessageEvent, item: PreparedDownload
+    ) -> bool:
+        """把已确认的下载交给后台任务；返回是否成功受理。"""
+        channel = self.channels.get(item.channel_name)
+        if channel is None or not channel.enabled:
+            return False
+        chapter_spec = (
+            self._chapter_spec(item.chapter_text)
+            if item.chapter_text
+            else self._default_chapter_spec()
+        )
+        task = asyncio.create_task(
+            self._pump_background_download(
+                event, channel, item.comic_id, item.pack_format, chapter_spec
+            )
+        )
+        self._tool_tasks.add(task)
+        task.add_done_callback(self._tool_tasks.discard)
+        return True
+
+    async def _pump_background_download(
+        self,
+        event: AstrMessageEvent,
+        channel: BaseChannel,
+        comic_id: str,
+        pack_format: str | None,
+        chapter_spec: ChapterSpec | None,
+    ) -> None:
+        """消费 `_run_download` 的结果并逐条发出，供 AI 工具的后台任务使用。"""
+        try:
+            async for result in self._run_download(
+                event, channel, comic_id, pack_format, chapter_spec
+            ):
+                try:
+                    await event.send(result)
+                except Exception as exc:  # 单条发送失败不该中断整个下载
+                    logger.warning(
+                        f"[{PLUGIN_NAME}] AI 下载结果发送失败（继续）: {exc}"
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # 后台任务兜底：记日志，并尽量告诉用户这次没成
+            logger.error(f"[{PLUGIN_NAME}] AI 后台下载异常: {exc}")
+            try:
+                await event.send(
+                    event.plain_result("❌ 这次下载出错了：没能完成，请重新发起")
+                )
+            except Exception as send_exc:  # 连报错都发不出去时只留日志
+                logger.warning(f"[{PLUGIN_NAME}] AI 下载报错消息发送失败: {send_exc}")
+
+    def _prepare_tool_download(
+        self,
+        event: AstrMessageEvent,
+        channel: BaseChannel,
+        comic_id: str,
+        pack_format: str | None,
+        chapter_text: str | None,
+    ) -> str:
+        """统一完成准入/黑名单校验，再按需要确认还是直接受理。
+
+        LLM 工具不继承命令权限，所以这里自己执行会话准入（白/黑名单）与作品黑名单；
+        这是本插件唯一的权限口径，管理员也可以在配置里把白名单收紧。
+        """
+        session_id = self._tool_session(event)
+        denied = self.guard.check_session(session_id)
+        if denied:
+            return denied
+        blocked = self._blacklist_notice(channel, comic_id, ID_BLACKLIST_ACTION_DOWNLOAD)
+        if blocked:
+            return blocked
+        item = self.pending.add(
+            session_id,
+            channel.name,
+            channel.display_name,
+            comic_id,
+            pack_format,
+            chapter_text,
+        )
+        if self._tool_should_skip_confirm(event):
+            self.pending.take(session_id, item.token)
+            if not self._start_background_download(event, item):
+                return "❌ 该渠道已被关闭，请换一个渠道或重新发起"
+            return (
+                f"✅ 已受理：{item.summary()}"
+                "（后台下载中，完成后直接发文件；要停就发 /comic stop）"
+            )
+        return (
+            f"准备下载：{item.summary()}\n"
+            f"确认令牌：{item.token}（{self.settings.llm_confirm_ttl} 秒内有效）\n"
+            "请让用户确认后，用 comic_confirm 传这个令牌。"
+        )
+
+    @filter.llm_tool("comic_search")
+    async def llm_comic_search(
+        self, event: AstrMessageEvent, keyword: str = "", channel: str = ""
+    ) -> str:
+        """按关键词搜索漫画，返回带序号的候选列表，供随后按序号下载。
+
+        只有在用户明确要求「搜索 / 找一下 / 看看有什么」时才调用；用户只是贴链接或
+        闲聊时不要调用。结果会写入本会话列表，序号可直接用于 comic_download_index。
+
+        Args:
+            keyword(string): 搜索关键词，支持 tag:xxx -tag:yyy 语法。
+            channel(string): 可选，只搜某个渠道（jmcomic/nhentai/picacg/hanime1/wnacg/ehentai），留空搜全部。
+        """
+        missing = self._llm_tool_ready("search")
+        if missing:
+            return missing
+        session_id = self._tool_session(event)
+        denied = self.guard.check_session(session_id)
+        if denied:
+            return denied
+        keyword = " ".join((keyword or "").split())
+        if not keyword:
+            return "请给出要搜索的关键词。"
+        if len(keyword) > SEARCH_MAX_KEYWORD_LENGTH:
+            return f"❌ 搜索条件太长了，最多 {SEARCH_MAX_KEYWORD_LENGTH} 个字符"
+        try:
+            query = self.search_service.parse_query(keyword)
+        except SearchQueryError as exc:
+            return f"❌ {exc}"
+        if query.empty:
+            return "❌ 只有排除条件不构成一次搜索：请再给一个关键词或正向前缀"
+        cooling = self.search_service.begin(session_id)
+        if cooling:
+            return cooling
+        if channel:
+            target = self._commands.get(channel.strip().lower())
+            if target is None:
+                return f"❌ 没有这个渠道：{channel}"
+            try:
+                target.ensure_available()
+            except PluginError as exc:
+                return f"❌ {exc}"
+            if not target.supports_search:
+                return f"❌ {target.display_name} 暂不支持搜索"
+            outcome = await self.search_service.search_one(target, query)
+            rendered = await self.search_service.render_one(
+                outcome, query, session_id
+            )
+        else:
+            if not self.search_service.searchable():
+                return "❌ 当前没有支持搜索的渠道"
+            outcomes = await self.search_service.search_all(query)
+            rendered = await self.search_service.render_all(
+                outcomes, query, session_id
+            )
+        entries = self.search_service.preview_entries(
+            session_id, max(1, self.settings.llm_max_results)
+        )
+        if not entries:
+            return rendered or f"🔎 没有找到「{keyword}」的结果，换个关键词再试。"
+        lines = [f"找到 {len(entries)} 条结果（回复序号即可下载）："]
+        for index, (channel_name, item) in enumerate(entries, start=1):
+            display = getattr(self.channels.get(channel_name), "display_name", channel_name)
+            author = f"，{item.author}" if item.author else ""
+            lines.append(
+                f"{index}. [{display}] {item.display_title}（ID {item.comic_id}{author}）"
+            )
+        lines.append("要下载时把序号或作品链接告诉我即可。")
+        return "\n".join(lines)
+
+    @filter.llm_tool("comic_download")
+    async def llm_comic_download(
+        self,
+        event: AstrMessageEvent,
+        target: str = "",
+        pack_format: str = "",
+        chapters: str = "",
+        channel: str = "",
+    ) -> str:
+        """准备下载一本漫画。支持完整作品链接，或「渠道:ID」（如 jmcomic:123456）。
+
+        本工具可能只做校验并返回确认令牌，不会立刻下载；用户确认后再调用
+        comic_confirm(token) 才真正开始。只有用户明确要求下载时才调用；聊天里出现
+        链接但没让你下载时不要调用。裸数字判断不了站点，请优先用链接或「渠道:ID」。
+
+        Args:
+            target(string): 作品链接，或「渠道:ID」形式。
+            pack_format(string): 可选，zip/pdf/long_img/none，留空用全局配置。
+            chapters(string): 可选，章节范围，如 1-20、最新5；留空用配置默认。
+            channel(string): 可选，target 是裸 ID 时用它指定渠道（jmcomic/nhentai/picacg/hanime1/wnacg/ehentai）。
+        """
+        missing = self._llm_tool_ready("download")
+        if missing:
+            return missing
+        resolved = self._resolve_tool_target(target, channel)
+        if isinstance(resolved, str):
+            return resolved
+        channel_obj, comic_id = resolved
+        fmt, error = self._tool_pack_format(pack_format)
+        if error:
+            return error
+        chapter_text, _chapter_spec, error = self._tool_chapters(chapters)
+        if error:
+            return error
+        return self._prepare_tool_download(
+            event, channel_obj, comic_id, fmt, chapter_text
+        )
+
+    @filter.llm_tool("comic_download_index")
+    async def llm_comic_download_index(
+        self, event: AstrMessageEvent, index: int = 0
+    ) -> str:
+        """下载上一次搜索列表里的第 N 本；同样可能先要确认，需再用 comic_confirm。
+
+        序号从 1 开始，来自最近的 comic_search 结果。只有用户明确要求下载某一本时
+        才调用；用户没指定哪本时不要猜。
+
+        Args:
+            index(number): 列表序号，从 1 开始。
+        """
+        missing = self._llm_tool_ready("download")
+        if missing:
+            return missing
+        session_id = self._tool_session(event)
+        resolved = self._resolve_index(session_id, str(int(index)))
+        if resolved is None:
+            hint = self._index_hint(session_id, str(int(index)), "comic")
+            return hint or "❌ 序号无效或已过期：请先搜索，再按结果序号下载。"
+        channel_obj, comic_id = resolved
+        return self._prepare_tool_download(event, channel_obj, comic_id, None, None)
+
+    @filter.llm_tool("comic_confirm")
+    async def llm_comic_confirm(
+        self, event: AstrMessageEvent, token: str = ""
+    ) -> str:
+        """确认并开始一个已准备的下载。仅在用户明确同意后调用。
+
+        下载在后台进行，工具会立即返回「已受理」，完成后插件直接把文件发到会话。
+
+        Args:
+            token(string): comic_download / comic_download_index 返回的确认令牌。
+        """
+        missing = self._llm_tool_ready("download")
+        if missing:
+            return missing
+        session_id = self._tool_session(event)
+        denied = self.guard.check_session(session_id)
+        if denied:
+            return denied
+        item = self.pending.take(session_id, token)
+        if item is None:
+            return "❌ 确认令牌无效或已过期：请重新发起下载。"
+        channel = self.channels.get(item.channel_name)
+        if channel is None or not channel.enabled:
+            return "❌ 这个下载渠道已被关闭：请重新发起或换一个渠道。"
+        blocked = self._blacklist_notice(
+            channel, item.comic_id, ID_BLACKLIST_ACTION_DOWNLOAD
+        )
+        if blocked:
+            return blocked
+        if not self._start_background_download(event, item):
+            return "❌ 后台任务没能启动：请重试。"
+        return (
+            f"✅ 已受理：{item.summary()}"
+            "（后台下载中，完成后直接发文件；要停就发 /comic stop）"
+        )
 
     # ==================== 搜图流程 ====================
 

@@ -93,6 +93,67 @@ SEARCH_CACHE_MAX_ENTRIES: Final = 256
 SEARCH_RESULT_TTL: Final = 600
 # 序号下载与翻页的记忆按会话保存，会话数量不可控，超限时先清过期记录
 SEARCH_RESULT_MAX_SESSIONS: Final = 512
+
+# ---- AI 工具（LLM function-calling）----
+# 工具名进程内全局唯一，统一加 comic_ 前缀；四个名字同时用于 initialize 里的启用/停用
+LLM_TOOL_NAMES: Final = (
+    "comic_search",
+    "comic_download",
+    "comic_download_index",
+    "comic_confirm",
+)
+DEFAULT_LLM_ENABLED: Final = False
+DEFAULT_LLM_DOWNLOAD: Final = True
+DEFAULT_LLM_SEARCH: Final = True
+DEFAULT_LLM_RANKING: Final = False
+# 下载前二次确认：目标不明确时先回令牌，用户同意后再下
+DEFAULT_LLM_REQUIRE_CONFIRM: Final = True
+# 「显而易见」的下载请求（明确动词 + 目标确定）跳过确认，省一次往返
+DEFAULT_LLM_SKIP_WHEN_OBVIOUS: Final = True
+# 确认令牌有效期（秒）
+DEFAULT_LLM_CONFIRM_TTL: Final = 180
+LLM_CONFIRM_TTL_RANGE: Final = (30, 1800)
+# 返回给模型的候选条数上限：工具结果会进上下文，太多会挤占提示词
+DEFAULT_LLM_MAX_RESULTS: Final = 5
+LLM_MAX_RESULTS_LIMIT: Final = 20
+# 每个会话同时挂起的待确认下载上限
+LLM_MAX_PENDING_PER_SESSION: Final = 3
+# 明确表达「要下载」的词：命中且目标确定时跳过二次确认
+LLM_DOWNLOAD_WORDS: Final = frozenset(
+    {
+        "下载",
+        "下这本",
+        "下这个",
+        "下一本",
+        "下吧",
+        "帮我下",
+        "来一份",
+        "发我",
+        "收了",
+        "整本下",
+        "直接下",
+        "不用确认",
+        "别问了",
+        "下第",
+    }
+)
+# 否定说法：出现就不算明确下载意图，免得「别下」被当成要下
+LLM_DOWNLOAD_NEGATIONS: Final = frozenset(
+    {
+        "不要下载",
+        "别下载",
+        "不用下载",
+        "不想下载",
+        "不下载",
+        "不要下",
+        "别下",
+        "不用下",
+        "不想下",
+        "取消下载",
+        "别下了",
+        "先别下",
+    }
+)
 # 上游搜索一次请求最多取回多少条：上游一页通常是 20–50 条，取大值确保整页不丢；
 # 展示层再按「单渠道结果条数 / 聚合结果条数」切片，因此一页上游结果能翻好几页展示页
 SEARCH_UPSTREAM_FETCH_LIMIT: Final = 100

@@ -88,6 +88,10 @@ def _install_astrbot_stub() -> None:
         def event_message_type(self, *args: object, **kwargs: object):
             return lambda fn: fn
 
+        def llm_tool(self, *args: object, **kwargs: object):
+            """LLM 工具在自测里只当普通装饰器，不生成 function schema。"""
+            return lambda fn: fn
+
         class PermissionType:
             ADMIN = "admin"
 
@@ -4428,6 +4432,70 @@ def test_logging_rules() -> None:
     )
 
 
+def test_agent_tools() -> None:
+    """AI 工具：待确认下载的令牌/过期/上限，以及四个工具的声明格式。"""
+    import re
+
+    from astrbot_plugin_comic_parser.core.agent_tools import PendingDownloads
+
+    pending = PendingDownloads(ttl_seconds=60)
+    item = pending.add("s1", "jmcomic", "禁漫天堂", "123456", "zip", "1-5")
+    check("AI：待确认下载能登记并计数", pending.count("s1") == 1, "")
+    check(
+        "AI：令牌是 4 位大写十六进制",
+        bool(re.fullmatch(r"[0-9A-F]{4}", item.token)),
+        item.token,
+    )
+    check(
+        "AI：摘要含渠道、ID、章节与格式",
+        all(
+            part in item.summary()
+            for part in ("禁漫天堂", "123456", "1-5", "zip")
+        ),
+        item.summary(),
+    )
+    taken = pending.take("s1", item.token.lower())
+    check(
+        "AI：令牌大小写不敏感且取用即作废",
+        taken is not None and pending.count("s1") == 0,
+        "",
+    )
+    check("AI：重复取用返回空", pending.take("s1", item.token) is None, "")
+
+    expired = PendingDownloads(ttl_seconds=1)
+    stale = expired.add("s2", "jmcomic", "禁漫天堂", "1")
+    stale.created_at -= 5
+    check("AI：过期令牌不会被取到", expired.take("s2", stale.token) is None, "")
+    check("AI：过期后会清空会话桶", expired.count("s2") == 0, "")
+
+    capped = PendingDownloads(ttl_seconds=60)
+    for number in range(5):
+        capped.add("s3", "jmcomic", "禁漫天堂", str(number))
+    check(
+        "AI：每会话只保留最近几条",
+        capped.count("s3") == 3,
+        f"{capped.count('s3')} 条",
+    )
+
+    src = (PLUGIN_ROOT / "main.py").read_text(encoding="utf-8")
+    names = (
+        "comic_search",
+        "comic_download",
+        "comic_download_index",
+        "comic_confirm",
+    )
+    check(
+        "AI：四个工具都已注册",
+        all(f'@filter.llm_tool("{name}")' in src for name in names),
+        "",
+    )
+    check(
+        "AI：工具函数都写了 Args 说明",
+        len(re.findall(r"Args:\n\s+\w+\((?:string|number)\):", src)) >= 4,
+        "",
+    )
+
+
 def main() -> int:
     test_health()
     test_stats()
@@ -4485,6 +4553,7 @@ def main() -> int:
     test_config_type_matches_parser()
     test_janitor_and_health_runtime()
     test_logging_rules()
+    test_agent_tools()
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     print()

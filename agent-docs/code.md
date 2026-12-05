@@ -162,3 +162,5 @@ settings = {k: self.config.get(k, v) for k, v in DEFAULT_SETTINGS.items()}
 命令命名约定：`command` 填站点全称（如 `jmcomic`、`nhentai`、`picacg`、`hanime1`），缩写填 `command_aliases`（如 `jm`、`nh`、`pica`、`hm`）；**第一个别名是展示名**，帮助文案、用法提示与 README 里一律用缩写，全称只在括号里备注。`main.py` 里用 `@filter.command(全称, alias={全部缩写})`，`cmd_<全称>` 方法按全称查渠道；命令层与渠道内部报错取用户可见命令时用 `channel.display_command`，别直接用 `command`。
 
 命令名只是入口别名：下载入口会先用 `resolve_link()` 把作品链接归到它自己的渠道，裸 ID 才落到命令对应的渠道。因此**渠道命令后面贴别的站点的链接按链接走**（`/jm` + nhentai 链接下的是 nhentai 那本），既不能回退成「用命令的渠道硬解析链接里的数字」，也不要在命令层另写一套域名判断——那种情况下从链接里抠出的数字会指向另一本站的另一本。
+
+AI 工具（`comic_search` / `comic_download` / `comic_download_index` / `comic_confirm`）不是聊天命令：它们用 `@filter.llm_tool` 注册在 `main.py` 的 `llm_*` 方法里，只做参数解析与权限/黑名单校验，真正的下载复用命令层同一条 `_run_download`。工具规则见 [`llm-tools.md`](llm-tools.md)。

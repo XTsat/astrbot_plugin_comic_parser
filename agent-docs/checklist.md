@@ -42,3 +42,4 @@
 - [ ] 面板：`views/panel` 的五个标签与聊天命令共用 `core/probe.py`、`core/panel.py`，不各写一份；上传图限大小、标题进 i18n
 - [ ] 配置项：`_conf_schema.json` + `domain/config.py` + README 配置表三处同步；渠道私有字段放 `channels.templates`，不提升成顶层配置
 - [ ] 本地测试：`python core/selftest.py` 通过（维护类能力的离线自测：自检 / 统计 / 清理 / 探测 / 接线）
+- [ ] AI 工具：`comic_*` 的 docstring `Args:` 类型齐全（缺了参数会被静默丢弃）、工具内自行走准入/作品黑名单、长任务后台化不阻塞模型的 120 秒工具超时

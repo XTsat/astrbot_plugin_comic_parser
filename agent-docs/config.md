@@ -158,7 +158,8 @@
 | `access.whitelist` / `access.blacklist` / `access.debounce_interval` | list / list / int | 准入（`core/guard.py`） |
 | `access.id_blacklist` / `access.id_blacklist_actions` | list / list | 作品 ID 黑名单与作用范围（`core/id_blacklist.py`） |
 | `channels` | template_list | 渠道模板；每个渠道一个模板，条目带 `__template_key` 标记归属 |
+| `llm.*`（`enable`/`download`/`search`/`ranking`/`require_confirm`/`skip_confirm_when_obvious`/`confirm_ttl`/`max_results`） | bool / bool / bool / bool / bool / bool / int / int | AI 工具：工具开关、二次确认与返回条数（`core/agent_tools.py`、`main.py`） |
 
-顶层 key 是 `channels` / `access` / `download` / `packing` / `cover` / `probe` / `search` / `image_search` / `ranking` 九个分组（`channels` 是 `template_list`，其余是 `object`，WebUI 里各成一块区域；顺序即设置页里的展示顺序，渠道排在最前）；`domain/config.py` 只按当前分组读取，不为改名/换组做兼容回退——配置项改名或换组即视为破坏性变更，升级后老位置的值不再生效，需在 CHANGELOG 里写明要用户重设。
+顶层 key 是 `channels` / `access` / `download` / `packing` / `cover` / `probe` / `search` / `image_search` / `ranking` / `llm` 十个分组（`channels` 是 `template_list`，其余是 `object`，WebUI 里各成一块区域；顺序即设置页里的展示顺序，渠道排在最前）；`domain/config.py` 只按当前分组读取，不为改名/换组做兼容回退——配置项改名或换组即视为破坏性变更，升级后老位置的值不再生效，需在 CHANGELOG 里写明要用户重设。
 
 渠道模板里的条目会被 `domain/config.py` 收敛成 `{渠道名: 条目}`，渠道私有字段（如 `client_type`、`image_suffix`）由渠道自己用 `BaseChannel.opt_*` 读取，**不要提升成顶层配置**——否则新增渠道会不断污染顶层 schema。
