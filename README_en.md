@@ -220,7 +220,7 @@ Examples:
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | Enable (`enable`) | bool | true | When off, `/ssmh` reports the channel as disabled |
-| Site domains (`site_domains`) | text | www.wnacg.buzz, www.wnacg.site | One per line, **tried top to bottom**; change this when the site moves to a new domain, without the `https://` prefix |
+| Site domains (`site_domains`) | text | www.wnacg.buzz, www.wnacg.site | One per line; domains are speed-ranked before a download (cached for 10 minutes), and when probing is unavailable a domain silent for 8 seconds gets the next one tried in parallel. Change this when the site moves, without the `https://` prefix |
 | Request timeout (`request_timeout`) | int | 30 | Timeout per request |
 | Concurrent images (`max_concurrent_images`) | int | 4 | Images downloaded in parallel; 2-8 works best |
 | Per-image retries (`retry_times`) | int | 2 | Retries per image |

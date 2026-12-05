@@ -220,7 +220,7 @@
 | 配置项 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
 | 启用（`enable`） | bool | true | 关闭后 `/ssmh` 提示渠道未启用 |
-| 站点域名（`site_domains`） | text | www.wnacg.buzz、www.wnacg.site | 一行一个，从上到下依次降级；站点换域名时改这里，不要带 `https://` |
+| 站点域名（`site_domains`） | text | www.wnacg.buzz、www.wnacg.site | 一行一个；下载前并发测速，能通最快的排前面（缓存 10 分钟），测速不可用时某条超过 8 秒没响应就同时试下一条。站点换域名时改这里，不要带 `https://` |
 | 请求超时（`request_timeout`） | int | 30 | 单次请求超时秒数 |
 | 并发图片数（`max_concurrent_images`） | int | 4 | 同时下载的图片数量，建议 2-8 |
 | 单张图片重试次数（`retry_times`） | int | 2 | 单张图失败后的重试次数 |

@@ -3170,6 +3170,114 @@ def test_pack_preflight_and_ready_marker() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_wnacg_domain_failover() -> None:
+    """死域名不能让每一页都等满超时：主域名不回就抢线下一条，成功过的记得置顶。
+
+    绅士漫畫镜像常年「连得上但没响应」。旧逻辑是一条条试，每条各自等满
+    `request_timeout`（默认 30 秒），而一次下载要连抓详情页、图址页好几页——
+    用户看到的就是「卡几分钟、还以为是插件在重下」。
+    """
+    import asyncio
+
+    from astrbot_plugin_comic_parser.core.channels.wnacg import (  # noqa: PLC0415
+        site as site_mod,
+    )
+
+    calls: list[str] = []
+    timeline: list[float] = []
+
+    def install(site: object, behaviour: dict[str, str]) -> None:
+        """把抓页换成假的：hang = 一直不回，fail = 线路不通，ok = 立刻返回。"""
+
+        async def fake_get_text(url: str, *, referer: str | None = None) -> str:
+            domain = url.split("//")[1].split("/")[0]
+            calls.append(domain)
+            timeline.append(time.monotonic())
+            action = behaviour[domain]
+            if action == "hang":
+                await asyncio.sleep(5)
+                return "slow"
+            if action == "fail":
+                raise site_mod.ChannelError("请求没发出去")
+            if action == "boom":
+                raise RuntimeError("代码问题不该被当成换线")
+            await asyncio.sleep(0.01)
+            return f"page-of-{domain}"
+
+        setattr(site, "_get_text", fake_get_text)
+
+    async def run() -> tuple[str, float, object]:
+        site = site_mod.WnacgSite(domains=["dead.example", "good.example"], timeout=1)
+        install(site, {"dead.example": "hang", "good.example": "ok"})
+        started = time.monotonic()
+        text = await site.fetch_page("/photos-index-aid-1.html")
+        return text, time.monotonic() - started, site
+
+    text, cost, site = asyncio.run(run())
+    check(
+        "绅士漫畫：主域名不回时抢线下一条，不干等满超时",
+        text == "page-of-good.example" and cost < 1.0,
+        f"结果={text} 耗时={cost:.2f}s 调用={calls}",
+    )
+    check(
+        "绅士漫畫：好用的线路被记住",
+        getattr(site, "_winner", None) == "good.example",
+        f"winner={getattr(site, '_winner', None)}",
+    )
+
+    async def second_call() -> list[str]:
+        calls.clear()
+        await site.fetch_page("/photos-gallery-aid-1.html")
+        return list(calls)
+
+    asyncio.run(second_call())
+    check(
+        "绅士漫畫：后续请求直接走记住的线路",
+        calls == ["good.example"],
+        f"调用={calls}",
+    )
+
+    async def winner_dies() -> str:
+        install(site, {"dead.example": "ok", "good.example": "fail"})
+        calls.clear()
+        return await site.fetch_page("/photos-gallery-aid-2.html")
+
+    text = asyncio.run(winner_dies())
+    check(
+        "绅士漫畫：记住的线路挂了会换线",
+        text == "page-of-dead.example" and getattr(site, "_winner", None) == "dead.example",
+        f"结果={text} winner={getattr(site, '_winner', None)}",
+    )
+
+    async def all_fail() -> str:
+        install(site, {"dead.example": "fail", "good.example": "fail"})
+        try:
+            await site.fetch_page("/x")
+        except site_mod.ChannelUnreachable:
+            return "unreachable"
+        return "no-error"
+
+    check(
+        "绅士漫畫：全部线路不通时报「稍后重试」",
+        asyncio.run(all_fail()) == "unreachable",
+        "",
+    )
+
+    async def code_bug() -> str:
+        install(site, {"dead.example": "boom", "good.example": "ok"})
+        try:
+            await site.fetch_page("/y")
+        except RuntimeError:
+            return "raised"
+        return "swallowed"
+
+    check(
+        "绅士漫畫：非「线路不通」的异常不被当成换线吞掉",
+        asyncio.run(code_bug()) == "raised",
+        "",
+    )
+
+
 def test_channel_isolation() -> None:
     """渠道之间不得互相 import，渠道私有常量不得跑到 domain/。
 
@@ -4360,6 +4468,7 @@ def main() -> int:
     test_resume_cleanup()
     test_pack_fails_closed()
     test_pack_preflight_and_ready_marker()
+    test_wnacg_domain_failover()
     test_channel_isolation()
     test_ranking_boards_declared()
     test_result_rendering()

@@ -319,7 +319,7 @@
           "site_domains": {
             "type": "text",
             "description": "站点域名",
-            "hint": "一行一个，从上到下依次降级；站点换域名时改这里即可（不要带 https:// 前缀）",
+            "hint": "一行一个。下载前会并发测速，把能通最快的排到前面（结果缓存 10 分钟）；测速不可用时某行超过 8 秒没响应就同时试下一行。站点换域名时改这里即可（不要带 https:// 前缀）",
             "default": "www.wnacg.buzz\nwww.wnacg.site"
           },
           "request_timeout": {

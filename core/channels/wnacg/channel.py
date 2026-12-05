@@ -42,6 +42,7 @@ from ....domain import (
 from ....domain.models import ChannelSelfcheck
 from ....domain.constants import PLUGIN_NAME
 from ....utils import split_link
+from ...domain_race import ProbeFn, http_probe
 from ...estimate import http_size
 from ...channel import (
     BaseChannel,
@@ -150,7 +151,8 @@ class WnacgChannel(BaseChannel):
 
     # ---- 元信息 ----
     async def fetch_meta(self, comic_id: str, work_dir: Path) -> ComicMeta:
-        async with self._site() as site:
+        site = await self._site()
+        async with site:
             album = await self._load_album(site, comic_id)
         self._albums[comic_id] = album
         return self._build_meta(comic_id, album)
@@ -160,7 +162,8 @@ class WnacgChannel(BaseChannel):
         """列出合辑的章节。单本相册没有章节可分，直接报清楚而不是回一份空清单。"""
         album = self._albums.get(comic_id)
         if album is None:
-            async with self._site() as site:
+            site = await self._site()
+            async with site:
                 album = await self._load_album(site, comic_id)
         entries = _chapter_entries(album)
         if not entries:
@@ -187,7 +190,8 @@ class WnacgChannel(BaseChannel):
         heartbeat = ProgressHeartbeat(session.state, on_tick=on_progress)
         heartbeat.start()
         try:
-            async with self._site() as site:
+            site = await self._site()
+            async with site:
                 if album is None:
                     # 插件重载或任务重试会走到这里：重新解析一次详情，不依赖上一次的缓存
                     album = await self._load_album(site, comic_id)
@@ -280,7 +284,8 @@ class WnacgChannel(BaseChannel):
         合辑取第 1 章——量平均单张体积不需要跨章节，各章清晰度一致。
         """
         try:
-            async with self._site() as site:
+            site = await self._site()
+            async with site:
                 album = self._albums.get(comic_id)
                 if album is None:
                     album = await self._load_album(site, comic_id)
@@ -310,7 +315,8 @@ class WnacgChannel(BaseChannel):
         （整本的第 1 张就落在那章里）。图片走 `WnacgSite.fetch_bytes`，与下载器的风控兜底同路。
         """
         try:
-            async with self._site() as site:
+            site = await self._site()
+            async with site:
                 album = await self._load_album(site, comic_id)
                 gallery_id = album.chapter_ids[0][0] if album.chapter_ids else comic_id
                 document = await site.fetch_page(gallery_path(gallery_id))
@@ -349,7 +355,7 @@ class WnacgChannel(BaseChannel):
         搜索页只收 ``q`` 一个关键词，没有字段筛选参数；前缀条件按关键词搜索并标注。
         """
         keyword = plain_search_text(query)
-        site = self._site()
+        site = await self._site()
         async with site:
             document = await site.fetch_page(search_path(keyword, page=page))
         hits, has_more = parse_search_results(document, page=page)
@@ -385,7 +391,7 @@ class WnacgChannel(BaseChannel):
         period = _BOARD_PERIOD.get(board)
         if period is None:
             raise RankingUnsupportedError(f"紳士漫畫没有「{board}」这一档榜单")
-        site = self._site()
+        site = await self._site()
         async with site:
             document = await site.fetch_page(ranking_path(page=page, period=period))
         hits, has_more = parse_search_results(document, page=page)
@@ -441,14 +447,39 @@ class WnacgChannel(BaseChannel):
         album.chapter_ids.reverse()
         return album
 
-    def _site(self) -> WnacgSite:
+    async def _site(self) -> WnacgSite:
         domains = self.opt_list("site_domains")
         if not domains:
             raise ChannelError("未配置任何 wnacg 站点域名，请在渠道配置里填写")
         return WnacgSite(
-            domains=domains,
+            domains=await self._ranked_domains(domains),
             timeout=self.opt_int("request_timeout", DEFAULT_REQUEST_TIMEOUT, minimum=1),
             proxy=self._proxy(),
+        )
+
+    async def _ranked_domains(self, domains: list[str]) -> list[str]:
+        """按实测速度排序，与 JM / Hanime1 共用同一套「下载前测速」。
+
+        排序换来的是「开局走对线路」：站点镜像常有连得上但没响应的节点，按配置顺序
+        一条条等超时，一次下载要白等好几轮。测速不可用（关着、只有一个候选、全灭）时
+        原样返回配置顺序——抓页器那边还有抢线兜底，不会因此卡住。
+        """
+        if len(domains) < 2:
+            return domains
+        ranked = await self.ordered_domains(
+            domains, self._page_probe(), label="站点域名"
+        )
+        return ranked or domains
+
+    def _page_probe(self) -> ProbeFn:
+        """探测面是站点首页：只关心这条线路通不通、有多快。"""
+        return http_probe(
+            lambda domain: f"https://{domain}/",
+            proxy=self._proxy(),
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml",
+            },
         )
 
     def _build_downloader(self, site: WnacgSite) -> ImageDownloader:

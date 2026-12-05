@@ -20,7 +20,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import quote
 
 from astrbot.api import logger
@@ -71,6 +71,11 @@ _IMAGE_URL = re.compile(
 _TAG_STRIP = re.compile(r"<[^>]+>")
 _WHITESPACE = re.compile(r"\s+")
 _FIRST_DIGITS = re.compile(r"\d+")
+# 主域名迟迟不回时，最多等这么久就把下一个域名一起打出去（秒）。
+# 站点镜像常年「连得上但没响应」，换成下一个域名要等满 request_timeout（默认 30 秒），
+# 而一次下载要抓详情页 + 图址页好几页，每一页都白等一遍就是几分钟。并发抢线把它压到个位数。
+HEDGE_SECONDS: Final = 8.0
+
 # 用户可能贴站内链接：/photos-index-aid-<aid>[-sid-<sid>].html
 _ALBUM_IN_TEXT = re.compile(
     r"/photos-(?:index|slide|list|gallery)(?:-page-\d+)?-aid-(\d+)(?:-sid-(\d+))?"
@@ -303,6 +308,11 @@ class WnacgSite:
         self._throttle_lock = asyncio.Lock()
         self._scraper: Any = None
         self._scraper_lock = threading.Lock()
+        # 本轮里哪条线路好用：成功过的置顶，超时过的排到最后（不删——可能只是瞬断）
+        self._winner: str | None = None
+        self._dead: set[str] = set()
+        # 抢线窗口不超过单次请求超时的一半：超时本身就短的配置上再加一层等待没有意义
+        self._hedge_delay = min(HEDGE_SECONDS, self._timeout / 2)
 
     # ---- 生命周期 ----
     async def __aenter__(self) -> WnacgSite:
@@ -325,18 +335,85 @@ class WnacgSite:
 
     # ---- 对外抓取：站内路径（会按镜像清单降级） ----
     async def fetch_page(self, path: str) -> str:
+        """抓一个站内页面：优先用本轮验证过好用的域名，主域名不回就并发抢下一个。
+
+        一次下载要连续抓详情页、图址页好几页，如果每页都在死域名上等满
+        `request_timeout` 才换，用户看到的就是「卡好几分钟、还以为是插件在重下」。
+        这里的做法：记住哪条线路成功过并置顶；某条线路超过抢线窗口没回，就把下一个
+        候选一起打出去，谁先成功用谁——赢家成为后续请求的首选。
+        """
+        order = self._domain_order()
+        pending: dict[asyncio.Task[str], str] = {}
         last_error: Exception | None = None
-        for domain in self._domains:
-            url = f"https://{domain}{path}"
-            try:
-                return await self._get_text(url)
-            except ChannelError as exc:
-                last_error = exc
-                logger.warning(
-                    f"[{PLUGIN_NAME}] wnacg 抓取 {url} 失败，换下一个域名：{exc}"
+        index = 0
+        try:
+            while True:
+                # 还有候选就再起一个（第一次是首选域名，之后是抢线/降级）
+                if index < len(order):
+                    domain = order[index]
+                    index += 1
+                    pending[asyncio.create_task(self._fetch_domain(domain, path))] = domain
+                if not pending:
+                    break
+                # 还有候选时才需要抢线窗口；已经在跑最后一条线路就照常等它自己超时
+                wait = self._hedge_delay if index < len(order) else None
+                done, _ = await asyncio.wait(
+                    set(pending), timeout=wait, return_when=asyncio.FIRST_COMPLETED
                 )
+                if not done:
+                    # 窗口内谁都没回：再起下一个候选，让两条线路并行跑
+                    logger.warning(
+                        f"[{PLUGIN_NAME}] wnacg {order[index - 1]} 超过 "
+                        f"{self._hedge_delay:.0f}s 没回，同时试下一个域名"
+                    )
+                    continue
+                for task in done:
+                    domain = pending.pop(task)
+                    error = task.exception()
+                    if error is None:
+                        self._mark_alive(domain)
+                        return task.result()
+                    if not isinstance(error, ChannelError):
+                        # 「线路不通」才换线；其它异常是代码问题，冒充成换线只会把 bug 藏掉
+                        raise error
+                    last_error = error
+                    self._mark_dead(domain)
+                    logger.warning(
+                        f"[{PLUGIN_NAME}] wnacg 抓取 https://{domain}{path} 失败，"
+                        f"换下一个域名：{error}"
+                    )
+        finally:
+            # 拿到页面后，还在飞的抢线请求没有意义了：收掉，别继续占带宽与站点配额
+            for task in pending:
+                task.cancel()
         logger.warning(f"[{PLUGIN_NAME}] wnacg 页面抓取全部域名失败：{last_error}")
         raise ChannelUnreachable("页面打不开：稍后重试；一直失败请检查站点域名或开代理")
+
+    async def _fetch_domain(self, domain: str, path: str) -> str:
+        """抓一条线路；异常原样抛给 fetch_page，由它决定换哪条。"""
+        base = f"https://{domain}"
+        return await self._get_text(f"{base}{path}", referer=f"{base}/")
+
+    # ---- 线路记忆 ----
+    def _domain_order(self) -> list[str]:
+        """候选顺序：成功过的置顶，其余按配置顺序，本轮超时过的排到最后。"""
+        alive = [d for d in self._domains if d not in self._dead]
+        dead = [d for d in self._domains if d in self._dead]
+        if self._winner is None:
+            return alive + dead
+        return [self._winner, *[d for d in alive if d != self._winner], *dead]
+
+    def _mark_alive(self, domain: str) -> None:
+        """记下这条线路好用：后续请求先走它，省掉一次抢线。"""
+        self._winner = domain
+        self._dead.discard(domain)
+
+    def _mark_dead(self, domain: str) -> None:
+        """这条线路这轮不通：排到最后，别再让每一页都在它身上等满超时。"""
+        self._dead.add(domain)
+        if self._winner == domain:
+            # 刚用过的好线路也可能中途挂掉：清掉标记，下一轮重新按候选顺序挑
+            self._winner = None
 
     # ---- 对外抓取：图床绝对地址（图片风控时由下载器调用） ----
     async def fetch_bytes(self, url: str) -> bytes | None:
@@ -348,11 +425,12 @@ class WnacgSite:
 
     @property
     def referer(self) -> str:
-        return f"https://{self._domains[0]}/"
+        # 优先报本轮真正在用的那条线路：Referer 与请求域名对不上容易被判成盗链
+        return f"https://{self._winner or self._domains[0]}/"
 
     # ---- 内部 ----
-    async def _get_text(self, url: str) -> str:
-        status, payload = await self._request(url, binary=False)
+    async def _get_text(self, url: str, *, referer: str | None = None) -> str:
+        status, payload = await self._request(url, binary=False, referer=referer)
         text = payload if isinstance(payload, str) else payload.decode("utf-8", "ignore")
         if text.strip():
             return text
@@ -366,7 +444,9 @@ class WnacgSite:
             raise ChannelError(f"图片没取到（HTTP {status}）：稍后重试")
         return payload
 
-    async def _request(self, url: str, *, binary: bool) -> tuple[int, Any]:
+    async def _request(
+        self, url: str, *, binary: bool, referer: str | None = None
+    ) -> tuple[int, Any]:
         """发一次请求；遇到 Cloudflare 状态码时改用浏览器指纹兜底一次。"""
         await self._throttle()
         assert self._session is not None
@@ -375,7 +455,7 @@ class WnacgSite:
                 url,
                 timeout=self._timeout,
                 proxy=self._proxy or None,
-                headers={"Referer": self.referer},
+                headers={"Referer": referer or self.referer},
             ) as response:
                 status = response.status
                 if status == 200:
