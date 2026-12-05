@@ -20,6 +20,7 @@
 | `.gitignore` | 可选 | Git 忽略规则 |
 | `.astrbot-plugin/` | 可选 | i18n 目录（`i18n/<locale>.json`） |
 | `views/` | 可选 | WebUI 视图（原生 JS + bridge，见 [`views.md`](views.md)） |
+| `agent-docs/` | ✅ | **模板细则页**（随模板复制而来，不是项目文档）；项目自己的额外文档另放 `docs/` |
 
 > **许可证按需，且不进 README**：用户没明确说要「用哪个许可证」时，**不创建 `LICENSE` 文件、不在 metadata 或代码里标注许可证**，禁止默认套用 AGPL-3.0、MIT、Apache-2.0 等常见许可证；只有用户明确指定某个许可证时才新建 `LICENSE`。**README 一律不放许可证章节**——即使项目已有 `LICENSE` 文件，也不在 README 里写许可证小节。
 
