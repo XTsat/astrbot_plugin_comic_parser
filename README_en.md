@@ -471,6 +471,10 @@ Tune it from the plugin details page: the "Comic Downloader Panel → Censoring 
 
 **"Upload to group files" is on, yet the file arrives in chat or lands in the group file root?** Either the protocol backend cannot read the plugin's temp file (not the same machine or mounted directory), or the bot has no upload permission / the group has no target folder and one cannot be created (that needs admin or owner). The file is then sent in chat or to the root instead. QQ also moderates group file **names**: a sensitive word fails the whole upload (error code -134), so the plugin retries once with a neutral name containing only the ID and reports the reason if it still fails.
 
+**"Packing component not installed / encryption component not installed"?** The server is missing a dependency (PDF needs `pymupdf`, encryption needs `pyzipper`), not this work: the plugin stops **before** downloading anything, so you never burn a whole download. To get a file right away, append `zip` to the command (e.g. `/comic retry zip`); for PDF ask an admin to install the dependency and reload the plugin.
+
+**The download finished but no file arrived — will `/comic retry` download it again?** When packing fails the images are already complete and kept in the resume directory, so `/comic retry` repacks those images directly: no re-download, and the site is not crawled again.
+
 **Why does a JM search keep timing out?** A direct search can take 10–20 seconds while the per-channel timeout defaults to 10. Turn on "use proxy" in the JM channel settings (about 1–3 seconds in testing), raise the timeout to 15–20 seconds, or search just that platform with `/jm sou`.
 
 **Downloads fail with "nhentai unreachable right now" and similar?** Usually a brief network or proxy hiccup, or the exit IP being flagged. The plugin auto-retries once; if it still fails, wait a minute and send `/comic retry`, or ask an admin to switch proxy routes / site domains. A "not found / removed" message means the work is really gone or the ID is wrong.

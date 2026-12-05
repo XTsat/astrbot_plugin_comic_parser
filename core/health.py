@@ -34,18 +34,23 @@ def default_probe(module: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class Dependency:
-    """一个运行时依赖：import 名与 pip 包名不一定相同（fitz ↔ pymupdf）。"""
+    """一个运行时依赖：import 名与 pip 包名不一定相同（fitz ↔ pymupdf）。
+
+    ``aliases`` 是同一份依赖的其它可识别 import 名：PyMuPDF 2.x 起主模块叫
+    ``pymupdf``，``fitz`` 只是待废弃的别名，两个名字认哪个都算装好了。
+    """
 
     module: str
     package: str
     purpose: str
+    aliases: tuple[str, ...] = ()
 
 
 # 与 requirements.txt 对齐。onnxruntime 单列：它不随插件安装，缺了只影响打码
 DEPENDENCIES: Final[tuple[Dependency, ...]] = (
     Dependency("jmcomic", "jmcomic", "禁漫天堂渠道"),
     Dependency("pyzipper", "pyzipper", "加密 ZIP（设了打包密码就要）"),
-    Dependency("fitz", "pymupdf", "PDF 打包"),
+    Dependency("fitz", "pymupdf", "PDF 打包", aliases=("pymupdf",)),
     Dependency("PIL", "Pillow", "长图拼接与封面打码"),
     Dependency("cloudscraper", "cloudscraper", "紳士漫畫 / nhentai 的 Cloudflare 兜底"),
     Dependency("httpx", "httpx", "哔咔渠道与搜图（AstrBot 一般自带）"),
@@ -168,7 +173,10 @@ def check(
     report = HealthReport()
     found: dict[str, bool] = {}
     for dep in DEPENDENCIES + (CENSOR_DEPENDENCY,):
-        found[dep.module] = bool(probe(dep.module))
+        # 同一份依赖可能有多个 import 名，认到一个就算在位
+        found[dep.module] = any(
+            bool(probe(name)) for name in (dep.module, *dep.aliases)
+        )
 
     for dep in DEPENDENCIES:
         if found[dep.module]:

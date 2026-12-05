@@ -5,11 +5,16 @@
 
 下载目录按「渠道 + 作品 ID」固定，不随请求时间变：到点暂停时把它留下，重发一次命令
 就能接着下（已落盘的页会被渠道跳过）；只有打包成功并交付后才真正清掉。
+
+打包组件缺失在**开下之前**就问清楚（``_ensure_pack_capable``）：等整本下完才说打不出
+文件，用户白等还白耗流量。整本下全之后还会在工作目录写一张完成凭条，打包失败时重发
+一次命令直接拿这些图重新打包，不再重新取元信息、也不再重爬图址页。
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import time
 from dataclasses import dataclass
@@ -38,7 +43,12 @@ from ..domain.constants import (
     PLUGIN_NAME,
     RESUME_DIRNAME,
 )
-from ..utils import build_fallback_name, build_package_name, format_size
+from ..utils import (
+    build_fallback_name,
+    build_package_name,
+    describe_pack_format,
+    format_size,
+)
 from .channel import (
     INTERRUPT_RELOAD,
     BaseChannel,
@@ -46,12 +56,20 @@ from .channel import (
     ProgressCallback,
     ProgressState,
 )
-from .packer import Packer
+from .packer import Packer, missing_pack_dependency
 
 
 # 正在使用中的工作目录：清理过期断点时要跳过它们。
 # 目录自身的 mtime 只在直接子项增删时更新，光看时间会把还在下的那本当成过期断点删掉。
 _ACTIVE_WORK_DIRS: set[Path] = set()
+
+# 「这本已经下全了」的凭条：打包失败时留着它，重发一次命令就能直接重新打包，
+# 不必再取一遍元信息、再爬一遍图址页（wnacg 这类站点这一趟要几十秒）。
+# 打包成功并交付后就删掉——之后的请求仍旧走「取元信息 → 补下缺的页」的正常流程。
+_READY_MARKER = ".comic_ready.json"
+
+# 凭条里最多回放多少个标签：摘要是给人扫一眼的，几十个标签既写不下也没人看
+_READY_MAX_TAGS = 20
 
 # 取元信息网络瞬断后的重试间隔（秒）：代理线路上「一次没连上」多为瞬断，2 秒后重试一次
 META_RETRY_DELAY: float = 2.0
@@ -75,6 +93,39 @@ def _newest_mtime(path: Path) -> float:
         except OSError:  # 单个条目读不了（权限/竞态删除）只跳过，不能让整轮扫描失败
             continue
     return newest
+
+
+def _count_images(directory: Path) -> int:
+    """数一下目录里有多少张图（含子目录）：完成凭条要靠它确认图片还在。"""
+    count = 0
+    for path in directory.rglob("*"):
+        if path.suffix.lower() not in IMAGE_SUFFIXES:
+            continue
+        try:
+            if path.is_file():
+                count += 1
+        except OSError:  # 单个条目读不了只跳过，不能让整轮统计失败
+            continue
+    return count
+
+
+def _json_text(value: object, default: str = "") -> str:
+    """从 JSON 里取一个字符串：类型不对就退回默认值，绝不让坏凭条把下载带崩。"""
+    return value if isinstance(value, str) else default
+
+
+def _json_count(value: object) -> int:
+    """从 JSON 里取一个非负整数：bool 也是 int，要单独排除。"""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return max(0, value)
+
+
+def _json_texts(value: object, limit: int) -> list[str]:
+    """从 JSON 里取一段字符串列表：只留字符串、最多 ``limit`` 条。"""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)][:limit]
 
 
 @dataclass(slots=True)
@@ -170,6 +221,9 @@ class DownloadTask:
         cancel: CancelToken | None = None,
         chapters: ChapterSpec | None = None,
     ) -> DownloadOutcome:
+        # 先问一句「这次要的产物现在打不打得出」：缺打包组件时必须在一张图都没下之前
+        # 就停手，否则用户等完整本下载才收到「打不出文件」，流量与时间全白费
+        self._ensure_pack_capable()
         started = time.monotonic()
         comic_id = self.channel.normalize_id(raw_id)
         work_dir = self._prepare_work_dir(comic_id)
@@ -184,6 +238,29 @@ class DownloadTask:
             # 暂停/取消也要注销：目录留在磁盘上，但已经没人写了
             _ACTIVE_WORK_DIRS.discard(work_dir)
 
+    def _ensure_pack_capable(self) -> None:
+        """打包组件齐不齐：不齐就直接抛错，别让用户白下一整本。"""
+        missing = missing_pack_dependency(self.pack_format, self.settings.pack_password)
+        if missing is None:
+            return
+        logger.warning(
+            f"[{PLUGIN_NAME}] 拒绝开始下载：{self.pack_format} 打包缺少 {missing}"
+        )
+        if missing == "pyzipper":
+            # 密码是全局配置，换格式也躲不掉：要么装组件，要么先清空密码
+            raise PackError(
+                "已设置打包密码，但服务器缺少加密组件（pyzipper）：这次一张图都没下，"
+                "免得下完才发现打不出文件。\n"
+                "请联系管理员装上 pyzipper 后重载插件，或先把「打包密码」清空再发一次"
+            )
+        fmt_text = describe_pack_format(self.pack_format)
+        raise PackError(
+            f"这次要出的产物是「{fmt_text}」，但服务器缺少打包组件（{missing}）："
+            "一张图都没下，免得下完才发现打不出文件。\n"
+            "换 zip 马上能出：在命令末尾加 zip 再发一次（例：/comic retry zip）；"
+            f"要「{fmt_text}」请管理员装上 {missing} 后重载插件"
+        )
+
     async def _download_and_pack(
         self,
         comic_id: str,
@@ -194,28 +271,43 @@ class DownloadTask:
         chapters: ChapterSpec | None = None,
     ) -> DownloadOutcome:
         """取元信息 → 下载 → 打包；工作目录的登记与注销由 run 负责。"""
-        try:
-            meta = await self._fetch_meta(comic_id, work_dir)
-            downloaded = await self._download(
-                comic_id, work_dir, tap, meta, cancel, chapters
+        # 上次整本已经下全、只是没打成包：直接用这些图重新打包，
+        # 不再取元信息、也不再爬图址页（这一步在 wnacg 这类站点上要几十秒）
+        ready = self._read_ready_marker(work_dir, comic_id, chapters)
+        if ready is not None:
+            meta = ready.meta
+            downloaded = ready
+            logger.info(
+                f"[{PLUGIN_NAME}] {self.channel.display_name} {comic_id} 的图已下全"
+                f"（{downloaded.image_count} 张），跳过下载直接打包"
             )
-        except (DownloadPaused, DownloadCancelled):
-            # 到点暂停 / 手动取消：断点要留着给下一次接着下，绝不能清目录
-            raise
-        except Exception:
-            Packer.cleanup(work_dir)
-            raise
+        else:
+            try:
+                meta = await self._fetch_meta(comic_id, work_dir)
+                downloaded = await self._download(
+                    comic_id, work_dir, tap, meta, cancel, chapters
+                )
+            except (DownloadPaused, DownloadCancelled):
+                # 到点暂停 / 手动取消：断点要留着给下一次接着下，绝不能清目录
+                raise
+            except Exception:
+                Packer.cleanup(work_dir)
+                raise
+            self._write_ready_marker(work_dir, downloaded, chapters)
 
         # 打包放在下载的 try 之外：打包失败不该把已经下好的图一起清掉（见下方 PackError）
         pack = await asyncio.to_thread(self._pack, downloaded, meta)
         if not pack.success:
             # 图片留着，重发命令只需重新打包，不必整本重下；断点关了就没得留，别乱许诺
             hint = (
-                "\n已下好的图片已保留，发 /comic retry 会直接重新打包"
+                f"\n已下好的 {downloaded.image_count} 张图留在断点里，"
+                "发 /comic retry 会直接用它们重新打包，不用再下一次"
                 if self.settings.resume_ttl > 0
                 else ""
             )
             raise PackError((pack.error or "打包失败") + hint)
+        # 交付成功后撤掉凭条：之后的请求仍按「取元信息 → 只补缺的页」走，不会拿到旧图
+        self._clear_ready_marker(work_dir)
 
         return DownloadOutcome(
             meta=meta,
@@ -259,6 +351,109 @@ class DownloadTask:
             Packer.cleanup(work_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
         return work_dir
+
+    # ---- 完成凭条 ----
+    #
+    # 打包失败时图片已经全在断点里了，可下一次请求仍要重新取元信息、重爬图址页——在
+    # wnacg 这种「详情页 + 图址页两次抓取」的站点上一次就是几十秒，用户完全感觉不到
+    # 「图片被保留了」。所以整本下全之后写一张凭条，下次认出来就直接进打包。
+
+    def _read_ready_marker(
+        self, work_dir: Path, comic_id: str, chapters: ChapterSpec | None
+    ) -> DownloadedComic | None:
+        """读完成凭条；凭条不可用（没写过、对不上、图不全）时返回 None，照常走下载。
+
+        任何一个字段对不上都宁可重下：拿错图打出来的包比多等几秒糟得多。
+        """
+        marker = work_dir / _READY_MARKER
+        try:
+            payload: object = json.loads(marker.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            logger.warning(f"[{PLUGIN_NAME}] 完成凭条读不了，照常下载：{exc}")
+            return None
+        if not isinstance(payload, dict):
+            return None
+        # 渠道与章节范围必须与这次请求一致：同一本换章节范围下载，目录里是另一批图
+        if _json_text(payload.get("channel")) != self.channel.name:
+            return None
+        if _json_text(payload.get("comic_id")) != comic_id:
+            return None
+        wanted_chapters = chapters.text if chapters is not None else ""
+        if _json_text(payload.get("chapters")) != wanted_chapters:
+            return None
+
+        source = work_dir / _json_text(payload.get("source_dir"), ".")
+        expected = _json_count(payload.get("image_count"))
+        actual = _count_images(source) if source.is_dir() else 0
+        if expected <= 0 or actual < expected:
+            # 图片被清理/中断写掉了一部分：凭条作废，让正常下载去补齐（已下的页仍会被跳过）
+            logger.info(
+                f"[{PLUGIN_NAME}] 完成凭条对不上（{actual}/{expected} 张），照常下载"
+            )
+            return None
+
+        raw_meta: object = payload.get("meta")
+        meta_fields: dict[object, object] = (
+            raw_meta if isinstance(raw_meta, dict) else {}
+        )
+        meta = ComicMeta(
+            channel=self.channel.name,
+            comic_id=comic_id,
+            title=_json_text(meta_fields.get("title")),
+            author=_json_text(meta_fields.get("author")),
+            page_count=_json_count(meta_fields.get("page_count")),
+            chapter_count=_json_count(meta_fields.get("chapter_count")),
+            # 标签留着：交付摘要里的那行标签来自这里，凭条把它丢了会让重发的那次少一行
+            tags=_json_texts(meta_fields.get("tags"), _READY_MAX_TAGS),
+        )
+        return DownloadedComic(
+            meta=meta,
+            source_dir=source,
+            image_count=actual,
+            chapters_label=_json_text(payload.get("chapters_label")),
+        )
+
+    def _write_ready_marker(
+        self,
+        work_dir: Path,
+        downloaded: DownloadedComic,
+        chapters: ChapterSpec | None,
+    ) -> None:
+        """记下「这本下全了」：图片路径存相对值，整棵目录被搬到别处也还能对上。"""
+        try:
+            source_rel = downloaded.source_dir.relative_to(work_dir).as_posix()
+        except ValueError:  # 图片不在工作目录里（渠道自己另起了目录）：退回绝对路径
+            source_rel = str(downloaded.source_dir)
+        payload = {
+            "channel": self.channel.name,
+            "comic_id": downloaded.meta.comic_id,
+            "chapters": chapters.text if chapters is not None else "",
+            "chapters_label": downloaded.chapters_label,
+            "image_count": downloaded.image_count,
+            "source_dir": source_rel,
+            "meta": {
+                "title": downloaded.meta.title,
+                "author": downloaded.meta.author,
+                "page_count": downloaded.meta.page_count,
+                "chapter_count": downloaded.meta.chapter_count,
+                "tags": list(downloaded.meta.tags[:_READY_MAX_TAGS]),
+            },
+        }
+        try:
+            (work_dir / _READY_MARKER).write_text(
+                json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+            )
+        except OSError as exc:  # 凭条只是加速：写不进去就退回「下次重新取一遍信息」
+            logger.warning(f"[{PLUGIN_NAME}] 完成凭条没写成，下次会重新取一遍信息：{exc}")
+
+    def _clear_ready_marker(self, work_dir: Path) -> None:
+        """交付成功后撤掉凭条：之后的请求照常取元信息，不会拿旧图当新货。"""
+        try:
+            (work_dir / _READY_MARKER).unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning(f"[{PLUGIN_NAME}] 完成凭条没删掉：{exc}")
 
     def _scan_images(self, work_dir: Path) -> tuple[int, int]:
         """数一下断点里已经有多少张图、共多大：暂停提示要用。"""

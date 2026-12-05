@@ -42,12 +42,35 @@ try:  # 长图拼接依赖
 except ImportError:  # pragma: no cover - 运行环境决定
     PIL_AVAILABLE = False
 
-try:  # PDF 生成与加密依赖（pymupdf）
-    import fitz
+try:  # PDF 生成与加密依赖（PyMuPDF 2.x 起主模块名是 pymupdf，fitz 只是待废弃的别名）
+    import pymupdf as fitz
 
     FITZ_AVAILABLE = True
 except ImportError:  # pragma: no cover - 运行环境决定
-    FITZ_AVAILABLE = False
+    try:  # 老版本 PyMuPDF 只有 fitz 这个名字
+        import fitz
+
+        FITZ_AVAILABLE = True
+    except ImportError:  # pragma: no cover - 运行环境决定
+        FITZ_AVAILABLE = False
+
+
+def missing_pack_dependency(fmt: str, password: str = "") -> str | None:
+    """这个打包格式现在缺哪个组件（返回 pip 包名，够用就返回 None）。
+
+    打包链路上的缺失只有到**整本下完那一刻**才暴露，用户白等还白耗流量；调用方应当在
+    开下之前先问一句，缺了就直接告知并给出能马上用的替代格式。
+    """
+    fmt = (fmt or "zip").lower()
+    if fmt == "pdf" and not FITZ_AVAILABLE:
+        return "pymupdf"
+    if fmt == "long_img" and not PIL_AVAILABLE:
+        return "Pillow"
+    # 设了密码时 zip / 长图都要走 pyzipper 加密（长图单张也要套一层包），
+    # 缺了就是「失败关闭」：绝不产出未加密的文件
+    if password and not PYZIPPER_AVAILABLE:
+        return "pyzipper"
+    return None
 
 
 def collect_images(source_dir: Path) -> list[Path]:

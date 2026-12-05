@@ -248,8 +248,9 @@ def test_health() -> None:
     check("自检：给出可照做的补救命令", "pip install pyzipper" in fixes, fixes)
 
     # PDF 格式缺 pymupdf
+    # pymupdf 2.x 起主模块叫 pymupdf，fitz 只是别名：两个名字都得当成「缺」
     report = health_mod.check(
-        make_settings(pack_format="pdf"), {}, probe=probe_missing("fitz")
+        make_settings(pack_format="pdf"), {}, probe=probe_missing("fitz", "pymupdf")
     )
     check(
         "自检：PDF 格式缺 pymupdf 报 error",
@@ -3049,6 +3050,126 @@ def test_pack_fails_closed() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_pack_preflight_and_ready_marker() -> None:
+    """缺打包组件要在**开下之前**拦住；整本下全后重发命令要跳过下载直接打包。
+
+    这两条都是「用户白等」的补丁：前者防止下完整本才说打不出文件（还白耗流量），
+    后者防止重发命令又去取一遍元信息、重爬一遍图址页（wnacg 这类站点一次几十秒）。
+    """
+    import asyncio
+    import tempfile
+
+    from astrbot_plugin_comic_parser.core import packer as packer_mod  # noqa: PLC0415
+    from astrbot_plugin_comic_parser.core import task as task_mod  # noqa: PLC0415
+    from astrbot_plugin_comic_parser.domain import (  # noqa: PLC0415
+        ComicMeta,
+        DownloadedComic,
+        PackError,
+        PluginSettings,
+    )
+
+    class _SilentChannel:
+        """假渠道：只回答「被调用了没有」，一句网络请求都不发。"""
+
+        name = "fk"
+        display_name = "假渠道"
+        meta_calls = 0
+        download_calls = 0
+
+        def normalize_id(self, raw_id: str) -> str:
+            return str(raw_id)
+
+        def short_id(self, comic_id: str) -> str:
+            return ""
+
+        async def fetch_meta(self, comic_id: str, work_dir: Path) -> ComicMeta:
+            type(self).meta_calls += 1
+            return ComicMeta(channel=self.name, comic_id=comic_id, title="假本")
+
+        async def download(self, *args: object, **kwargs: object) -> DownloadedComic:
+            type(self).download_calls += 1
+            raise AssertionError("凭条对得上时不该走下载")
+
+    tmp = Path(tempfile.mkdtemp(prefix="pack-preflight-"))
+    try:
+        # ---- 前置拦截：PDF 缺 pymupdf 时一张图都不该下 ----
+        settings = PluginSettings.from_config({"packing": {"pack_format": "pdf"}})
+        original = packer_mod.FITZ_AVAILABLE
+        packer_mod.FITZ_AVAILABLE = False
+        try:
+            task = task_mod.DownloadTask(
+                _SilentChannel(), settings, tmp / "temp", tmp / "save"
+            )
+            message = ""
+            try:
+                task._ensure_pack_capable()
+            except PackError as exc:
+                message = str(exc)
+        finally:
+            packer_mod.FITZ_AVAILABLE = original
+        check(
+            "打包：缺 PDF 组件时开下之前就拦住",
+            "pymupdf" in message and "zip" in message,
+            f"message={message!r}",
+        )
+
+        # ---- 完成凭条：对得上就直接打包，不再取元信息 / 不再下载 ----
+        temp_root = tmp / "temp2"
+        work_dir = temp_root / task_mod.RESUME_DIRNAME / "fk-555"
+        work_dir.mkdir(parents=True)
+        for index in range(1, 4):
+            (work_dir / f"{index:03d}.jpg").write_bytes(b"x" * 64)
+
+        _SilentChannel.meta_calls = 0
+        _SilentChannel.download_calls = 0
+        channel = _SilentChannel()
+        settings = PluginSettings.from_config(
+            {"download": {"resume_ttl": 3600}, "packing": {"pack_format": "zip"}}
+        )
+        task = task_mod.DownloadTask(channel, settings, temp_root, tmp / "save")
+        task._write_ready_marker(
+            work_dir,
+            DownloadedComic(
+                meta=ComicMeta(channel="fk", comic_id="555", title="测试本"),
+                source_dir=work_dir,
+                image_count=3,
+            ),
+            None,
+        )
+        outcome = asyncio.run(task.run("555"))
+        check(
+            "断点：凭条对得上时不重新取元信息",
+            channel.meta_calls == 0,
+            f"取元信息 {channel.meta_calls} 次",
+        )
+        check(
+            "断点：凭条对得上时不重新下载",
+            channel.download_calls == 0,
+            f"下载 {channel.download_calls} 次",
+        )
+        check(
+            "断点：直接用断点里的图打包出文件",
+            outcome.pack.success
+            and outcome.pack.output_path is not None
+            and outcome.pack.output_path.is_file(),
+            f"pack={outcome.pack}",
+        )
+        check(
+            "断点：交付成功后凭条撤掉（下次照常取元信息）",
+            not (work_dir / task_mod._READY_MARKER).exists(),
+            "凭条还在，下次会拿旧图",
+        )
+
+        # ---- 凭条对不上（图片被清掉）时必须退回正常下载 ----
+        (work_dir / "001.jpg").unlink()
+        stale = task._read_ready_marker(work_dir, "555", None)
+        check("断点：图片不全时凭条作废", stale is None, f"got={stale}")
+    finally:
+        import shutil
+
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_channel_isolation() -> None:
     """渠道之间不得互相 import，渠道私有常量不得跑到 domain/。
 
@@ -4238,6 +4359,7 @@ def main() -> int:
     test_readme_chapter_examples()
     test_resume_cleanup()
     test_pack_fails_closed()
+    test_pack_preflight_and_ready_marker()
     test_channel_isolation()
     test_ranking_boards_declared()
     test_result_rendering()
