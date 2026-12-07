@@ -316,7 +316,12 @@ class PanelService:
             return {}
 
     def _config_values(self) -> dict[str, Any]:
-        """把插件配置摊平成 ``{"组.键": 值}``，页面直接按这个键回写。"""
+        """把插件配置摊平成 ``{"组.键": 值}``，页面直接按这个键回写。
+
+        嵌套分组（``cover.censor``、``cover.model`` 这类）要一路摊到叶子：只摊两层的话
+        ``cover.censor.enable`` 这样的键查不到值，页面拿 schema 默认值顶上，保存时又把
+        默认值写回配置——用户只是打开设置页点一下保存，那些项就被悄悄改回默认。
+        """
         if self._config_provider is None:
             return {}
         try:
@@ -328,8 +333,7 @@ class PanelService:
         for group_key, group in dict(config or {}).items():
             if not isinstance(group, Mapping):
                 continue
-            for key, value in group.items():
-                values[f"{group_key}.{key}"] = value
+            _flatten_values(group, group_key, values)
         return values
 
     def status(self) -> dict[str, Any]:
@@ -1029,6 +1033,21 @@ def _data_url(path: Path) -> str:
 
 # 这些类型不收进「设置」页：模板列表与嵌套字典需要专门编辑器，留给 AstrBot 设置页
 _UNEDITABLE_TYPES: Final = ("object", "template_list", "dict")
+
+
+def _flatten_values(
+    node: Mapping[str, Any], prefix: str, out: dict[str, Any]
+) -> None:
+    """把一层配置摊进 ``out``：值是字典就继续往下摊，其余落成 ``组.键.子键`` 形式。
+
+    键的形状必须与 :func:`_walk_schema` 产出的一致，否则页面读不到真实值。
+    """
+    for key, value in node.items():
+        path = f"{prefix}.{key}"
+        if isinstance(value, Mapping):
+            _flatten_values(value, path, out)
+        else:
+            out[path] = value
 
 
 def _walk_schema(

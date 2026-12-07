@@ -178,19 +178,32 @@ export default {
       return values;
     }
 
+    /**
+     * 只挑「跟上次读到的值不一样」的项。
+     *
+     * 保存时提交全表会把这页没显示的项一起写回去——页面上任何一项读不到真实值
+     * （例如嵌套分组的键对不上），保存就把它变成默认值。只交改动过的项，
+     * 没碰过的配置项一律不动。
+     */
+    function changedValues() {
+      const current = collect();
+      const base = state.baseline || {};
+      const changed = {};
+      for (const [key, value] of Object.entries(current)) {
+        const before = base[key];
+        const same =
+          Array.isArray(value) || Array.isArray(before)
+            ? JSON.stringify(value) === JSON.stringify(before)
+            : String(value ?? "") === String(before ?? "");
+        if (!same) changed[key] = value;
+      }
+      return changed;
+    }
+
     /** 徽标只报「改了几项还没保存」：总项数看表单就够了，写满屏数字没人关心。 */
     function syncDirty() {
       if (!state.baseline) return;
-      const current = collect();
-      let dirty = 0;
-      for (const [key, value] of Object.entries(current)) {
-        const base = state.baseline[key];
-        const same =
-          Array.isArray(value) || Array.isArray(base)
-            ? JSON.stringify(value) === JSON.stringify(base)
-            : String(value ?? "") === String(base ?? "");
-        if (!same) dirty += 1;
-      }
+      const dirty = Object.keys(changedValues()).length;
       el("cfgState").textContent = dirty ? `${dirty} 项未保存` : "没有未保存的改动";
       el("cfgState").className = dirty ? "badge warn" : "badge";
     }
@@ -210,7 +223,11 @@ export default {
     }
 
     async function save() {
-      const values = collect();
+      const values = changedValues();
+      if (!Object.keys(values).length) {
+        toast("没有改动，不必保存");
+        return;
+      }
       el("cfgSave").disabled = true;
       el("cfgState").textContent = "保存中…";
       try {
