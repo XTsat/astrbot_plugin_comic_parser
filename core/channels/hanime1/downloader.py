@@ -190,7 +190,9 @@ class ImageDownloader:
                     if response.status == 404:
                         logger.warning(f"[{PLUGIN_NAME}] 图片 404，跳过：{url}")
                         return False
-                    challenged = response.status in _CHALLENGE_STATUS
+                    # 累积而不是覆盖：风控期间状态码会抖（403 → 500/502），只看最后一次
+                    # 会把「该转抓页器兜底」的那张判成普通失败
+                    challenged = challenged or response.status in _CHALLENGE_STATUS
                     logger.debug(
                         f"[{PLUGIN_NAME}] 图片下载失败 {url}：HTTP {response.status}"
                         f"（第 {attempt + 1}/{self._retry_times + 1} 次）"
