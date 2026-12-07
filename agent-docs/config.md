@@ -149,6 +149,7 @@
 | `probe.enable` / `probe.timeout` / `probe.min_speed` / `probe.cache_ttl` | bool / int / int / int | 下载前域名测速（`core/domain_race.py`） |
 | `search.enable` / `search.timeout` / `search.page_size` / `search.aggregate_limit` | bool / int / int / int | 搜索开关与节奏（`core/search.py`） |
 | `search.cache_ttl` / `search.cooldown` / `search.auto_proxy` / `search.auto_proxy_timeout` | int / int / bool / int | 缓存、冷却与超时自动代理重试（`core/search.py`） |
+| `search.reply_index` | bool | 引用结果消息回序号即可下载：只认机器人自己刚发的消息，误触由引用关系兜住（`main.py` 的 `on_index_reply`） |
 | `image_search.enable` / `.base_url` / `.timeout` | bool / string / int | 搜图开关、上游地址与超时（`core/image_search/`） |
 | `image_search.min_similarity` / `.max_results` / `.title_limit` / `.prefer_chinese` / `.strict_default` | float / int / int / bool / bool | 搜图结果筛选与展示（`core/image_search/service.py`） |
 | `image_search.use_proxy` / `.proxy` | bool / string | 搜图代理：默认直连，代理多会被上游弹挑战页（`core/image_search/client.py`） |

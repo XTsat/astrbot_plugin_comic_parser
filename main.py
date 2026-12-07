@@ -315,6 +315,34 @@ def _event_group_id(event: AstrMessageEvent) -> str:
     return str(value) if value else ""
 
 
+def _quoted_bot_message(event: AstrMessageEvent, *, max_age: float) -> bool:
+    """这条消息是不是「引用机器人自己刚发的消息」；不是引用回复时返回 False。
+
+    「只回一个数字」的免命令写法只在引用机器人自己那条列表消息时才生效：群里别人
+    随手打的数字、引用别人的消息都不算。取不到被引用消息的发送者（个别协议端不填
+    这个字段）时按「不是」处理——宁可这条不认，也不要下错本子。
+    """
+    try:
+        self_id = str(event.get_self_id() or "")
+    except Exception as exc:  # 老事件对象没有这个方法时当作不是引用回复
+        logger.debug(f"[{PLUGIN_NAME}] 取机器人自身 ID 失败（忽略）: {exc}")
+        return False
+    if not self_id:
+        return False
+    for comp in getattr(event.message_obj, "message", []) or []:
+        if not isinstance(comp, Comp.Reply):
+            continue
+        sender = getattr(comp, "sender_id", None)
+        if sender is None or str(sender) != self_id:
+            continue
+        # 引用的是很久以前的旧消息：那时的列表早过期了，别拿它当序号语境
+        stamp = getattr(comp, "time", None)
+        if isinstance(stamp, int) and stamp > 0 and time.time() - stamp > max_age:
+            continue
+        return True
+    return False
+
+
 async def set_progress_reaction(event: AstrMessageEvent, status: str) -> bool:
     """在触发命令的那条消息上贴表情，把「开始/完成/失败」压成一次轻量反馈。
 
@@ -1353,6 +1381,7 @@ class ComicParserPlugin(Star):
         )
         index_lines = (
             f"回 /comic <序号> 下载（/<渠道命令> <序号> 同效）；"
+            f"引用结果消息只回一个数字也认；"
             f"/comic 下一页、/comic 上一页 翻页；序号 {index_minutes} 分钟内有效\n"
             if lists_available
             else ""
@@ -1422,6 +1451,42 @@ class ComicParserPlugin(Star):
             f"不想离开聊天：/comic sou <关键词> 一次搜所有支持搜索的渠道\n"
             f"站点域名打不开时，可在渠道配置里换成其它可用域名"
         )
+
+    # ==================== 免命令回序号 ====================
+
+    @filter.event_message_type(filter.EventMessageType.ALL)
+    async def on_index_reply(
+        self, event: AstrMessageEvent
+    ) -> AsyncGenerator[MessageEventResult, None]:
+        """引用机器人刚发的列表消息、只回一个数字，直接按序号下载。
+
+        长结果常被平台转成图片，正文里的「/comic 1」复制不出来，回一个数字更顺手；
+        但只有「引用的是机器人自己的消息 + 本会话列表还没过期 + 数字落在本次条数内」
+        同时成立才认：群里别人随手打的数字、引用别人的消息都不算。
+
+        不能拿 `event.is_at_or_wake_command` 当「这是命令」的判据：AstrBot 把「引用了
+        机器人的消息」也算成唤醒，而这里要接的恰好就是这种消息。带命令前缀的那条被
+        唤醒检查剥掉前缀后剩「comic 1」，本来就不是纯数字，走不到下面。
+        """
+        if not self.settings.search_reply_index:
+            return
+        text = (event.get_message_str() or "").strip()
+        # 作品 ID 动辄五六位，这里只接「序号」这一个量级，免得把 ID 截胡
+        if not text.isdigit() or len(text) > 3:
+            return
+        if not _quoted_bot_message(event, max_age=float(SEARCH_RESULT_TTL)):
+            return
+        session_id = str(getattr(event, "unified_msg_origin", "") or "")
+        indexed = self._resolve_index(session_id, text)
+        if indexed is None:
+            return
+        # 认下这条数字就先掐断事件：陪伴类插件不该再把「1」当成闲聊接一句
+        event.stop_event()
+        channel, comic_id = indexed
+        async for result in self._handle_download(
+            event, channel.command, comic_id, allow_index=False
+        ):
+            yield result
 
     # ==================== 下载流程 ====================
 
@@ -2393,7 +2458,7 @@ class ComicParserPlugin(Star):
         if indexed:
             numbers = "、".join(f"/comic {i}" for i in range(1, min(indexed, 3) + 1))
             tail = "…" if indexed > 3 else ""
-            report += f"\n也可以回序号下：{numbers}{tail}"
+            report += f"\n也可以回序号下：{numbers}{tail}（引用这条结果只回数字也行）"
         yield event.plain_result(report)
 
     def _remember_image_hits(
@@ -2910,7 +2975,7 @@ class ComicParserPlugin(Star):
             f"（默认{board_label(self.settings.ranking_default_board)}）\n"
             f"时间窗：{boards}（也认 今日 / 本周 / 本月 / 全部）\n"
             f"例：{command} 排行 日榜、{command} rank week\n"
-            "看后面的名次：/comic 下一页；下载：直接回序号"
+            "看后面的名次：/comic 下一页；下载：引用榜单回序号，或 /comic <序号>"
         )
 
     def _chapter_spec(self, raw: str | None) -> ChapterSpec | None:

@@ -1116,6 +1116,12 @@
           "step": 1
         }
       },
+      "reply_index": {
+        "type": "bool",
+        "description": "引用结果回序号即可下载",
+        "hint": "开启后，引用机器人刚发的搜索结果并只回一个数字（如「1」）就直接下载对应条目；带 /comic 前缀的写法不受影响。关闭后只认 /comic <序号>",
+        "default": true
+      },
       "auto_proxy": {
         "type": "bool",
         "description": "搜索超时后自动代理重试",

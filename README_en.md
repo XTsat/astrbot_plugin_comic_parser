@@ -119,6 +119,7 @@ Coverage: JM supports native filtering for `tag` / `author` / `actor` / `work` a
 - `/comic` only accepts a full link or a number from the latest search: a bare ID or a PicaACG `pica://` share cannot tell which site it belongs to, so use the matching channel command. Channel commands do not pin the site either: a nhentai link after `/jm` downloads that nhentai gallery, and the download summary states which site was actually used.
 - A format word goes at the very end of the command, affects that download only and never changes the settings; while searching with `sou`, a trailing word still counts as part of the keyword.
 - Search hits use two lines each: the title (with the author) first, the ID second, with page count and size after the ID (the size is estimated and marked with 约). The footer shows one `send /comic 1 to download hit 1` example. Numbers stay valid for 10 minutes and continue across pages.
+- Result messages can also be answered by quoting them and replying with just a number: search, image-search and leaderboard results are often converted into images by the platform, so the commands in the text cannot be copied. Quoting that message and replying `1` is equivalent to `send /comic 1`. Only a quote of the bot's own recent message counts, so numbers typed by other members never trigger a download; turn off "Quote a result and reply a number to download" under Search to disable it.
 - Leaderboards share the "reply with a number" and "previous / next page" entries with search: whichever list came last is the one they refer to. Each platform keeps its own ranks, never merged into one cross-site order, and leaderboard numbers belong to the current page and stay valid for 10 minutes.
 - An E-Hentai ID has two parts, gid and token (e.g. `4306312:0123456789`); `gid:token`, `gid/token` and `gid-token` are all accepted, and copying the gallery link from the address bar is easiest. A search hit is not a promise that it can be downloaded (it may need a login, be delisted, or be region-locked).
 
@@ -392,7 +393,7 @@ The anime presets are trained on anime / doujin art only, so they recall clearly
 ### Search
 
 <details>
-<summary>Search (8)</summary>
+<summary>Search (9)</summary>
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
@@ -402,6 +403,7 @@ The anime presets are trained on anime / doujin art only, so they recall clearly
 | Results per page, all channels (`aggregate_limit`) | int | 8 | Maximum hits per page in an all-channel search, taken round-robin so one channel cannot fill the message |
 | Result cache lifetime (`cache_ttl`) | int | 60 | Reuses the previous result for the same channel and keyword within this window; 0 disables caching |
 | Search cooldown (`cooldown`) | int | 3 | Minimum seconds between two searches in the same session; 0 disables the limit |
+| Quote a result and reply a number to download (`reply_index`) | bool | true | Quote the bot's result message and reply only a number (e.g. `1`) to download that entry; the `/comic` prefix form is unaffected |
 | Auto-proxy retry on timeout (`auto_proxy`) | bool | true | Retries a timed-out channel once through the global proxy; has no effect without one |
 | Extra time for auto-proxy retry (`auto_proxy_timeout`) | int | 15 | The retry has its own time budget and does not consume the per-channel timeout |
 

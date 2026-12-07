@@ -86,6 +86,7 @@ from .constants import (
     DEFAULT_SEARCH_COOLDOWN,
     DEFAULT_SEARCH_ENABLED,
     DEFAULT_SEARCH_PAGE_SIZE,
+    DEFAULT_SEARCH_REPLY_INDEX,
     DEFAULT_SEARCH_TIMEOUT,
     DEFAULT_SEGMENT_TIMEOUT,
     FILENAME_LENGTH_RANGE,
@@ -238,6 +239,7 @@ class PluginSettings:
     search_aggregate_limit: int = DEFAULT_SEARCH_AGGREGATE_LIMIT
     search_cache_ttl: int = DEFAULT_SEARCH_CACHE_TTL
     search_cooldown: int = DEFAULT_SEARCH_COOLDOWN
+    search_reply_index: bool = DEFAULT_SEARCH_REPLY_INDEX
     search_auto_proxy: bool = DEFAULT_SEARCH_AUTO_PROXY
     search_auto_proxy_timeout: int = DEFAULT_SEARCH_AUTO_PROXY_TIMEOUT
     # AI 工具（LLM function-calling）：默认关闭，避免模型在用户没要求时下载
@@ -578,6 +580,11 @@ class PluginSettings:
             ),
             search_cooldown=_as_int(
                 search.get("cooldown"), DEFAULT_SEARCH_COOLDOWN, minimum=0
+            ),
+            # 引用结果消息回序号即可下载：只影响「只回一个数字」这条路，
+            # 带 /comic 前缀的命令下载不受影响
+            search_reply_index=_as_bool(
+                search.get("reply_index"), DEFAULT_SEARCH_REPLY_INDEX
             ),
             search_auto_proxy=_as_bool(
                 search.get("auto_proxy"), DEFAULT_SEARCH_AUTO_PROXY

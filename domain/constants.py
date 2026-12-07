@@ -93,6 +93,9 @@ SEARCH_CACHE_MAX_ENTRIES: Final = 256
 SEARCH_RESULT_TTL: Final = 600
 # 序号下载与翻页的记忆按会话保存，会话数量不可控，超限时先清过期记录
 SEARCH_RESULT_MAX_SESSIONS: Final = 512
+# 引用结果消息回序号即可下载：长结果常被平台转成图片，正文里的 `/comic 1` 复制不出来，
+# 回一个数字更顺手。默认开启，误触由「必须引用机器人自己刚发的消息」+ 列表未过期兜住
+DEFAULT_SEARCH_REPLY_INDEX: Final = True
 
 # ---- AI 工具（LLM function-calling）----
 # 工具名进程内全局唯一，统一加 comic_ 前缀；四个名字同时用于 initialize 里的启用/停用
