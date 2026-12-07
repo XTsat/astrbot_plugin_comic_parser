@@ -55,6 +55,14 @@ _CONNECT_NAMES = frozenset(
         "ConnectionRefusedError",
         "ConnectionResetError",
         "ConnectionAbortedError",
+    }
+)
+# 传输中途断掉：连接已经建起来，是响应体没传完（或站点把连接掐了）。
+# 和「连不上站点」分开说——前者重发一次多半就好，后者才要换线路。
+_BROKEN_STREAM_NAMES = frozenset(
+    {
+        "ClientPayloadError",
+        "ContentLengthError",
         "ServerDisconnectedError",
         "RemoteProtocolError",
     }
@@ -179,6 +187,12 @@ def classify_failure(exc: BaseException, *, proxy_in_use: bool) -> FailureHint |
         return FailureHint(
             _reason("请求超时，站点没在限时内回完", host),
             _switch_line(proxy_in_use),
+        )
+
+    if name in _BROKEN_STREAM_NAMES:
+        return FailureHint(
+            _reason("传到一半连接断了（图片没收全）", host),
+            "重发一次命令即可：已经下好的页会跳过，只补缺的那几张",
         )
 
     if name in _CONNECT_NAMES:

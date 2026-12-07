@@ -34,6 +34,15 @@ else:
 # 图床返回这几种状态说明请求被风控挡下，而不是「这张图不存在」
 _CHALLENGE_STATUS = frozenset({403, 429, 503})
 
+# 单张图要拦的网络异常。断流（ClientPayloadError / ContentLengthError）与服务端提前
+# 掐断连接（ServerDisconnectedError）都只继承 aiohttp.ClientError，**不是 OSError**；
+# 漏拦时它们会直接穿出重试循环，把整本的 gather 带崩。
+_NETWORK_ERRORS: tuple[type[BaseException], ...] = (
+    (asyncio.TimeoutError, OSError, aiohttp.ClientError)
+    if aiohttp is not None
+    else (asyncio.TimeoutError, OSError)
+)
+
 ImageProgressCallback = ProgressCallback
 
 
@@ -106,15 +115,22 @@ class ImageDownloader:
                     )
                 )
             try:
-                results = await asyncio.gather(*tasks)
+                # 未预期的异常只记这一张失败：让它冒出去会把整本判成下载失败
+                results = await asyncio.gather(*tasks, return_exceptions=True)
             finally:
                 # 中断（插件重载/超时）时把还在飞的请求收掉，别让它们跑完再白写文件
                 for task in tasks:
                     if not task.done():
                         task.cancel()
 
-        stats.success = sum(1 for ok in results if ok)
+        stats.success = sum(1 for ok in results if ok is True)
         stats.failed = stats.total - stats.success
+        for outcome in results:
+            if isinstance(outcome, BaseException):
+                logger.warning(
+                    f"[{PLUGIN_NAME}] 图片下载出现未预期异常，记为失败："
+                    f"{type(outcome).__name__}: {outcome}"
+                )
         return stats
 
     async def _fetch_one(
@@ -179,7 +195,7 @@ class ImageDownloader:
                         f"[{PLUGIN_NAME}] 图片下载失败 {url}：HTTP {response.status}"
                         f"（第 {attempt + 1}/{self._retry_times + 1} 次）"
                     )
-            except (asyncio.TimeoutError, OSError) as exc:
+            except _NETWORK_ERRORS as exc:
                 logger.debug(
                     f"[{PLUGIN_NAME}] 图片下载异常 {url}：{exc}"
                     f"（第 {attempt + 1}/{self._retry_times + 1} 次）"
