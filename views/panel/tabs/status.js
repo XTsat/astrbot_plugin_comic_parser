@@ -418,10 +418,26 @@ export default {
     }
 
     // 清零是不可撤销的（累计数一旦清掉就没了），所以先确认再动手；
+    // 沙箱里没有 allow-modals（window.confirm 会静默返回 false），这里用「再点一次确认」；
     // 成功后用接口返回的新快照直接重画，不必再等下一轮刷新
+    let pendingReset = false;
+    let resetTimer = 0;
     el("sStatsReset").addEventListener("click", async () => {
       const button = el("sStatsReset");
-      if (!window.confirm("把累计下载计数清零？统计只用于观察用量，清掉后无法恢复。")) return;
+      if (!pendingReset) {
+        pendingReset = true;
+        button.textContent = "确认清零";
+        toast("再点一次「确认清零」就把累计下载计数清掉，无法恢复");
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => {
+          pendingReset = false;
+          button.textContent = "清零";
+        }, 4000);
+        return;
+      }
+      pendingReset = false;
+      clearTimeout(resetTimer);
+      button.textContent = "清零";
       button.disabled = true;
       try {
         const data = await api.post(EP.statsReset, {});
