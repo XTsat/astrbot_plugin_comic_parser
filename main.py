@@ -165,6 +165,9 @@ from .utils.pack_format import split_cover_word, split_info_word
 
 # 贴表情（set_msg_emoji_like）与群文件上传（upload_group_file）都只有 OneBot(CQHTTP) 协议端提供
 _ONEBOT_PLATFORMS = frozenset({"aiocqhttp"})
+# 文本进度的回包上限：协议端连回包都不给时不能干等（aiocqhttp 会等满 180 秒），
+# 超了就跳过这一条，下载照常往下走
+_SEND_TIMEOUT = 5.0
 _REACTION_TIMEOUT = 5.0
 
 
@@ -346,13 +349,13 @@ def _quoted_bot_message(event: AstrMessageEvent, *, max_age: float) -> bool:
 async def set_progress_reaction(event: AstrMessageEvent, status: str) -> bool:
     """在触发命令的那条消息上贴表情，把「开始/完成/失败」压成一次轻量反馈。
 
-    协议端不支持表情回应时返回 False，由调用方退回文本进度，不能因为提示失败影响下载。
+    协议端不支持表情回应时返回 False；贴表情是锦上添花，失败只记账，不影响下载。
     """
     if event.get_platform_name() not in _ONEBOT_PLATFORMS:
         return False
     # 私聊一律不支持表情回应（协议端会直接拒绝），省掉这次注定失败的请求
     if getattr(event, "is_private_chat", lambda: False)():
-        logger.debug(f"[{PLUGIN_NAME}] 私聊不支持表情回应，改用文本进度")
+        logger.debug(f"[{PLUGIN_NAME}] 私聊不支持表情回应，本次不贴表情")
         return False
 
     reaction = PROGRESS_REACTIONS.get(status)
@@ -378,13 +381,13 @@ async def set_progress_reaction(event: AstrMessageEvent, status: str) -> bool:
             timeout=_REACTION_TIMEOUT,
         )
     except Exception as exc:  # 贴表情只是锦上添花
-        logger.warning(f"[{PLUGIN_NAME}] 贴表情失败，改用文本进度: {exc}")
+        logger.debug(f"[{PLUGIN_NAME}] 贴表情失败（不影响下载）: {exc}")
         return False
 
     # 有的协议端不抛异常，只在响应里标 failed
     if isinstance(resp, dict) and resp.get("status") == "failed":
         wording = resp.get("wording") or resp.get("retcode")
-        logger.warning(f"[{PLUGIN_NAME}] 贴表情失败，改用文本进度: {wording}")
+        logger.debug(f"[{PLUGIN_NAME}] 贴表情失败（不影响下载）: {wording}")
         return False
     return True
 
@@ -652,6 +655,8 @@ class ComicParserPlugin(Star):
         self.ranking_service = RankingService(self.channels, self.settings)
         # 本会话最近一次列表是谁出的（search / ranking）：序号下载与翻页按它决定先问谁
         self._index_source: dict[str, str] = {}
+        # 文本进度的上一条发出时刻：跨下载、搜索共用一道最短间隔，避免消息砸屏
+        self._progress_last_sent = 0.0
         # 封面：权重默认不随插件分发，缺失时按配置自动下载（见 initialize）
         self.models_dir = Path(__file__).resolve().parent / "models"
         self.model_weights = ModelWeights(
@@ -1927,11 +1932,11 @@ class ComicParserPlugin(Star):
                     return
                 if running is not None:
                     running.started = True
-                # 贴表情先贴「开始」；贴不上（私聊、协议端不支持）就本次退回文本进度
+                # 贴表情先贴「开始」；贴不上就安静收场，只有选了「文本进度」才发文本
                 use_reaction, use_text_progress = await self._begin_progress(event)
                 if use_text_progress:
-                    # 只有这次走文本进度才补开始消息：贴上了表情等于「已开始」，
-                    # 进度设成「关闭」时更不该再多一条用户没要的提示
+                    # 只有「文本进度」才补开始消息：贴上了表情等于「已开始」，
+                    # 贴表情与「关闭」都不该再多一条用户没要的提示
                     fmt_note = (
                         f"（{describe_pack_format(pack_format)}）"
                         if pack_format
@@ -2421,7 +2426,7 @@ class ComicParserPlugin(Star):
             )
             return
         # 进度按「进度提示」配置来：贴表情的部署不该再额外弹一条开始消息；
-        # 贴不上（私聊、协议端不支持表情回应）时才退回文本，行为与下载路径一致
+        # 只有选了「文本进度」才发这一条（贴不上表情时保持安静，与下载路径同一套口径）
         use_reaction, use_text = await self._begin_progress(event)
         if use_text:
             await event.send(event.plain_result("🔍 正在以图搜图，请稍等…"))
@@ -3502,45 +3507,66 @@ class ComicParserPlugin(Star):
         return await set_progress_reaction(event, status)
 
     async def _begin_progress(self, event: AstrMessageEvent) -> tuple[bool, bool]:
-        """贴「开始」表情，并决定这一次要不要改用文本进度。
+        """贴「开始」表情，并决定这一次要不要发文本进度。
 
-        返回 `(是否贴上了表情, 是否走文本进度)`：贴上了就不再发开始消息，由命令层
-        完成时换成 OK / 🔨；贴不上（私聊、协议端不支持表情回应）或用户选了文本进度时，
-        命令层补一条开始消息，期间按需推送文本进度。
+        返回 `(是否贴上了表情, 是否走文本进度)`。**只有明确选了「文本进度」才发文本**：
+        贴表情模式贴不上时（私聊、协议端不支持、协议端回得慢）就安静收场——以前会
+        自动退回文本，动辄几十张的下载变成四秒刷四条「下载中」，用户明明选的是贴表情。
         """
         use_reaction = await self._react(event, "start")
-        use_text = self.settings.progress_style == "text" or (
-            self.settings.progress_style == "emoji" and not use_reaction
-        )
-        return use_reaction, use_text
+        return use_reaction, self.settings.progress_style == "text"
+
+    async def _send_progress(
+        self, event: AstrMessageEvent, text: str, hint: str = ""
+    ) -> None:
+        """发一条文本进度。两件事都不影响下载本身：
+
+        - 节流：还没到 ``PROGRESS_MIN_INTERVAL`` 就先不发，下次回调报最新的那条；
+        - 回包不等于送到：协议端收到请求后连回包都没给时，``call_action`` 会一直
+          等到它的超时上限（AstrBot 配的是 180 秒）才抛错，以前这一等就是整条下载
+          停在原地。回包超时就不再干等，进度跳过，下载继续。
+        """
+        if self._progress_last_sent:
+            waited = time.monotonic() - self._progress_last_sent
+            if waited < PROGRESS_MIN_INTERVAL:
+                logger.debug(
+                    f"[{PLUGIN_NAME}] {hint}：距上一条进度只过了 {waited:.1f} 秒，先不发"
+                )
+                return
+        try:
+            await asyncio.wait_for(
+                event.send(MessageChain([Comp.Plain(text)])), timeout=_SEND_TIMEOUT
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"[{PLUGIN_NAME}] {hint}发送超时（{_SEND_TIMEOUT:.0f} 秒没有回包），"
+                "跳过这条进度"
+            )
+        except Exception as exc:  # 进度发不出去不影响下载本身
+            logger.debug(f"[{PLUGIN_NAME}] {hint}发送失败（忽略）: {exc}")
+        self._progress_last_sent = time.monotonic()
 
     def _search_progress_callback(
         self, event: AstrMessageEvent
     ) -> Callable[[int, int], Awaitable[None]]:
         """全渠道搜索的文本进度：渠道陆续返回时更新一句，避免刷屏。
 
-        双阈值节流：进度每进 25% 且距上一条消息至少 ``PROGRESS_MIN_INTERVAL`` 秒才发；
-        搜索通常一两秒就结束，这样快搜索只会看到开始与结果两条，慢搜索才补进度。
+        百分比每进 25% 才考虑发一句，最短间隔由 `_send_progress` 统一把关；搜索通常
+        一两秒就结束，这样快搜索只会看到开始与结果两条，慢搜索才补进度。
         最后一个渠道结束时不再补一句，紧跟着就是结果消息。
         """
-        box = {"last_pct": -1, "sent_at": time.monotonic()}
+        box = {"last_pct": -1}
 
         async def on_progress(done: int, total: int) -> None:
             if total <= 0 or done >= total:
                 return
-            now = time.monotonic()
             percent = int(done * 100 / total)
             if percent - box["last_pct"] < PROGRESS_STEP_PERCENT:
                 return
-            if now - box["sent_at"] < PROGRESS_MIN_INTERVAL:
-                return
             box["last_pct"] = percent
-            box["sent_at"] = now
-            text = f"🔎 搜索中… 已返回 {done}/{total} 个渠道"
-            try:
-                await event.send(MessageChain([Comp.Plain(text)]))
-            except Exception as exc:  # 进度发不出去不影响搜索本身
-                logger.debug(f"[{PLUGIN_NAME}] 发送搜索进度失败（忽略）: {exc}")
+            await self._send_progress(
+                event, f"🔎 搜索中… 已返回 {done}/{total} 个渠道", hint="搜索进度"
+            )
 
         return on_progress
 
@@ -3549,10 +3575,12 @@ class ComicParserPlugin(Star):
     ) -> ProgressCallback:
         """下载进度：**始终**更新任务登记表，只在开启时才往聊天里发。
 
-        聊天侧双阈值节流：百分比每进 25% 说一句；张数长时间不涨（慢节点上一张图能拖
-        好几分钟）也照样隔一阵报一次「仍在下载」，免得用户以为掉线——这就是心跳那一半。
+        聊天侧双阈值：百分比每进 25% 说一句；一分钟没有任何进展（慢节点上一张图能拖
+        好几分钟）也照样报一次「仍在下载」，免得用户以为掉线——这就是心跳那一半。
+        最短间隔（``PROGRESS_MIN_INTERVAL``）与发送超时由 `_send_progress` 统一把关：
+        快下载一步就是 25%，没有这道约束的话 5 秒能刷出 4 条进度。
         """
-        box = {"last_pct": -1, "sent_at": time.monotonic()}
+        box: dict[str, float] = {"last_pct": -1.0, "heartbeat_at": time.monotonic()}
 
         async def on_progress(state: ProgressState) -> None:
             running = self._running.get(slot)
@@ -3564,22 +3592,26 @@ class ComicParserPlugin(Star):
             now = time.monotonic()
             percent = state.percent
             if percent is None:
-                if now - box["sent_at"] < PROGRESS_MIN_INTERVAL:
+                # 总数未知时只有心跳：隔一阵报一次绝对计数
+                if now - box["heartbeat_at"] < PROGRESS_STALL_INTERVAL:
                     return
+                box["heartbeat_at"] = now
                 text = f"📥 下载中，已完成 {state.counter}"
             else:
+                # 有进展，或百分比之外的主计数（多章节本的章节数）在走：都算新信息。
+                # 空转的零进度不算（渠道没给总数），免得每秒钟摇一次心跳
                 stepped = percent - box["last_pct"] >= PROGRESS_STEP_PERCENT
-                stalled = now - box["sent_at"] >= PROGRESS_STALL_INTERVAL
-                if not stepped and not stalled:
+                heartbeat = (
+                    now - box["heartbeat_at"] >= PROGRESS_STALL_INTERVAL
+                    and any((state.done, percent, state.bytes_downloaded))
+                )
+                if not stepped and not heartbeat:
                     return
                 box["last_pct"] = percent
+                if heartbeat:
+                    box["heartbeat_at"] = now
                 text = f"📥 下载中 {percent}%（{state.headline}）"
-            box["sent_at"] = now
-
-            try:
-                await event.send(MessageChain([Comp.Plain(text)]))
-            except Exception as exc:  # 进度发不出去不影响下载本身
-                logger.debug(f"[{PLUGIN_NAME}] 发送进度失败（忽略）: {exc}")
+            await self._send_progress(event, text, hint="下载进度")
 
         return on_progress
 

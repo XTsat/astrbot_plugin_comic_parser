@@ -286,7 +286,7 @@ Off by default; AI-triggered downloads obey the same whitelist / blacklist, work
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | Proxy (`proxy`) | string | empty | Used by any channel that enables "use proxy" and by the pre-download probe; empty falls back to AstrBot's own `http_proxy`, else direct |
-| Progress style (`progress_style`) | string | emoji | Reaction / text / off; falls back to text when the backend cannot react |
+| Progress style (`progress_style`) | string | emoji | Reaction / text / off; the reaction mode stays silent when the backend cannot react (no text fallback) — pick "text" if you want written progress |
 | Send download summary (`show_result_summary`) | bool | true | Turn off to send the file only, without the title / author / tags / image count / elapsed block |
 | Concurrent downloads (`max_concurrent_tasks`) | int | 1 | Global limit; extra requests queue |
 | Per-comic timeout (`timeout`) | int | 1800 | Seconds per download attempt before it fails and retries |
