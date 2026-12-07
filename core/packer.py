@@ -143,6 +143,10 @@ class Packer:
         return self._fail(f"不支持的打包格式：{self.fmt}")
 
     # ---- 各格式实现 ----
+    #
+    # 压缩方式一律 STORED（不压缩）：产物里全是 JPEG/WebP 这类已经压过的图片，DEFLATE
+    # 只能再省 0～2%，却要按整本体积吃 CPU——几百兆的整本多等十几秒，全花在这一步上。
+    # 加密与 STORED 互不影响：设了密码照样逐个文件走 AES。
     def _pack_zip(self, source_dir: Path, base_name: str, output_dir: Path) -> PackResult:
         images = collect_images(source_dir)
         out_path = output_dir / f"{base_name}.zip"
@@ -153,7 +157,7 @@ class Packer:
             with pyzipper.AESZipFile(
                 out_path,
                 "w",
-                compression=pyzipper.ZIP_DEFLATED,
+                compression=pyzipper.ZIP_STORED,
                 encryption=pyzipper.WZ_AES,
             ) as zf:
                 zf.setpassword(self.password.encode("utf-8"))
@@ -161,7 +165,7 @@ class Packer:
                     zf.write(image, image.relative_to(source_dir))
             return PackResult(True, out_path, "zip", True)
 
-        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as zf:
             for image in images:
                 zf.write(image, image.relative_to(source_dir))
         return PackResult(True, out_path, "zip", False)
@@ -307,14 +311,14 @@ class Packer:
             with pyzipper.AESZipFile(
                 out_path,
                 "w",
-                compression=pyzipper.ZIP_DEFLATED,
+                compression=pyzipper.ZIP_STORED,
                 encryption=pyzipper.WZ_AES,
             ) as zf:
                 zf.setpassword(self.password.encode("utf-8"))
                 for strip in strips:
                     zf.write(strip, strip.name)
         else:
-            with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as zf:
                 for strip in strips:
                     zf.write(strip, strip.name)
 
