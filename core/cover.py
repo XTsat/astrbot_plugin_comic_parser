@@ -129,7 +129,9 @@ class CoverService:
         Raises:
             CoverCensorError: 已开启打码，但模型缺失或检测没能执行。
         """
-        cover = self.pick_cover(source_dir)
+        # 挑封面要扫一遍整本目录（多章节本上千个文件）再逐张开图看尺寸，
+        # 这段同步 IO 走线程：封面是每次下载成功都要做的事，压在事件循环上不值
+        cover = await asyncio.to_thread(self.pick_cover, source_dir)
         if cover is None:
             logger.debug(f"[{PLUGIN_NAME}] 下载目录里没有可用图片，跳过封面：{source_dir}")
             return None

@@ -1923,7 +1923,8 @@ class ComicParserPlugin(Star):
                         yield result
                 finally:
                     if self.settings.auto_delete_after_send:
-                        task.cleanup(outcome)
+                        # 删的是整本目录（几百张图）+ 打包产物：机械盘/网络盘上可能上百毫秒
+                        await asyncio.to_thread(task.cleanup, outcome)
                 result_state = "ok"
         finally:
             self._end_running(slot)

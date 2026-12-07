@@ -226,7 +226,9 @@ class DownloadTask:
         self._ensure_pack_capable()
         started = time.monotonic()
         comic_id = self.channel.normalize_id(raw_id)
-        work_dir = self._prepare_work_dir(comic_id)
+        # 准备目录要清过期断点（每个可疑目录整棵 rglob，过期还要 rmtree）：这一步在数据盘
+        # 上可能几十到几百毫秒，别让它在事件循环里跑，否则同时段的其它消息全被卡住
+        work_dir = await asyncio.to_thread(self._prepare_work_dir, comic_id)
         tap = _ProgressTap(on_progress)
         # 登记「这个目录正在用」：别的任务清理过期断点时要跳过它，否则会把还在下的那本删掉
         _ACTIVE_WORK_DIRS.add(work_dir)
@@ -273,7 +275,10 @@ class DownloadTask:
         """取元信息 → 下载 → 打包；工作目录的登记与注销由 run 负责。"""
         # 上次整本已经下全、只是没打成包：直接用这些图重新打包，
         # 不再取元信息、也不再爬图址页（这一步在 wnacg 这类站点上要几十秒）
-        ready = self._read_ready_marker(work_dir, comic_id, chapters)
+        # 读凭条要数一遍目录里的图片（整棵 rglob），同样丢线程里做
+        ready = await asyncio.to_thread(
+            self._read_ready_marker, work_dir, comic_id, chapters
+        )
         if ready is not None:
             meta = ready.meta
             downloaded = ready
@@ -291,7 +296,8 @@ class DownloadTask:
                 # 到点暂停 / 手动取消：断点要留着给下一次接着下，绝不能清目录
                 raise
             except Exception:
-                Packer.cleanup(work_dir)
+                # 整本目录的 rmtree 少则几十毫秒，别压事件循环
+                await asyncio.to_thread(Packer.cleanup, work_dir)
                 raise
             self._write_ready_marker(work_dir, downloaded, chapters)
 
