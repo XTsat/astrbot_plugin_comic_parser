@@ -21,6 +21,7 @@ from astrbot.api import logger
 
 from ....domain import ChannelError, ChannelUnreachable
 from ....domain.constants import PLUGIN_NAME
+from ....utils import write_image_atomically
 from .constants import (
     ACCEPT,
     API_KEY,
@@ -327,10 +328,14 @@ class PicaClient:
         return pages
 
     async def download_image(self, url: str, dest: Path) -> int:
-        """下载单张图片到 dest，返回落盘字节数；失败抛 ChannelError。"""
+        """下载单张图片到 dest，返回落盘字节数；失败抛 ChannelError。
+
+        先写 ``.part`` 再改名：直接覆盖写时，进程被杀/磁盘满会留下一个**非空但不完整**
+        的文件，而续跑只判「文件非空」，这张半截图会被当成已下好永久留在产物里。
+        """
         content = await self._image_content(url)
         await asyncio.to_thread(dest.parent.mkdir, parents=True, exist_ok=True)
-        await asyncio.to_thread(dest.write_bytes, content)
+        await asyncio.to_thread(write_image_atomically, dest, content)
         return len(content)
 
     async def fetch_image_bytes(self, url: str) -> bytes | None:
