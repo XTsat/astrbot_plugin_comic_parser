@@ -228,13 +228,13 @@ def test_health() -> None:
         str(report.present),
     )
 
-    # 缺 pyzipper 但没设密码：不该报错（没走到加密那条路）
+    # 缺 pyzipper：不论设没设密码都要报——它在 packer 顶层导入，缺了插件加载不起来
     report = health_mod.check(
         make_settings(pack_password=""), {}, probe=probe_missing("pyzipper")
     )
     check(
-        "自检：没设密码时缺 pyzipper 不算问题",
-        report.ok and not report.issues,
+        "自检：没设密码时缺 pyzipper 也要报（顶层导入，缺了加载不起来）",
+        not report.ok and any("pyzipper" in item.title for item in report.issues),
         str([item.title for item in report.issues]),
     )
 
@@ -4333,7 +4333,7 @@ def test_janitor_and_health_runtime() -> None:
         keep = janitor.cleanup_temp(tmp, resume_ttl=0, active_dirs={fresh})
         check("清理：活跃目录即使 ttl=0 也不删", fresh.exists(), str(keep.skipped_active))
 
-        # 自检：设了密码缺加密组件要报 error，没设密码则不算问题
+        # 自检：pyzipper 在 packer 顶层导入，缺了插件加载不起来——设没设密码都得报 error
         with_password = PluginSettings.from_config({"packing": {"pack_password": "x"}})
         report = health_mod.check(with_password, {}, probe=lambda name: name != "pyzipper")
         check(
@@ -4343,7 +4343,11 @@ def test_janitor_and_health_runtime() -> None:
         )
         without = PluginSettings.from_config({})
         quiet = health_mod.check(without, {}, probe=lambda name: name != "pyzipper")
-        check("自检：没设密码缺 pyzipper 不算问题", quiet.ok, str([i.title for i in quiet.issues]))
+        check(
+            "自检：没设密码缺 pyzipper 同样报 error（顶层导入）",
+            not quiet.ok and any("pyzipper" in item.title for item in quiet.issues),
+            str([i.title for i in quiet.issues]),
+        )
     finally:
         import shutil
 

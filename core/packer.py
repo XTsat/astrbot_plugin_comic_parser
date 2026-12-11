@@ -16,6 +16,10 @@ import shutil
 import zipfile
 from pathlib import Path
 
+# 加密 ZIP 与 PDF 是**硬依赖**：导入放在模块顶层，缺了会在插件加载时抛 ImportError，
+# AstrBot 据此先按 requirements.txt 装好依赖、再重载插件（这就是它自带的依赖补齐路径）。
+# 不要改回 try/except 包住——那样导入不会失败，依赖缺失就一直没人补。
+import pyzipper
 from astrbot.api import logger
 
 from ..domain import PackResult
@@ -27,13 +31,6 @@ from ..domain.constants import (
     PLUGIN_NAME,
 )
 
-try:  # 加密 ZIP（AES）依赖
-    import pyzipper
-
-    PYZIPPER_AVAILABLE = True
-except ImportError:  # pragma: no cover - 运行环境决定
-    PYZIPPER_AVAILABLE = False
-
 try:  # 长图拼接依赖
     from PIL import Image
     from PIL import Image as PILImage
@@ -42,17 +39,16 @@ try:  # 长图拼接依赖
 except ImportError:  # pragma: no cover - 运行环境决定
     PIL_AVAILABLE = False
 
-try:  # PDF 生成与加密依赖（PyMuPDF 2.x 起主模块名是 pymupdf，fitz 只是待废弃的别名）
+# PyMuPDF 2.x 起主模块名是 pymupdf，fitz 只是老版本的名字：两个都认
+try:
     import pymupdf as fitz
+except ImportError:
+    import fitz
 
-    FITZ_AVAILABLE = True
-except ImportError:  # pragma: no cover - 运行环境决定
-    try:  # 老版本 PyMuPDF 只有 fitz 这个名字
-        import fitz
-
-        FITZ_AVAILABLE = True
-    except ImportError:  # pragma: no cover - 运行环境决定
-        FITZ_AVAILABLE = False
+# 这两个常量保留给运行期兜底与自测（自测会把它们临时置 False 验「失败关闭」）；
+# 正常加载时依赖必定在位
+PYZIPPER_AVAILABLE = True
+FITZ_AVAILABLE = True
 
 
 def missing_pack_dependency(fmt: str, password: str = "") -> str | None:

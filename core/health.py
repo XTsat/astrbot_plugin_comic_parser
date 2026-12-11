@@ -150,10 +150,6 @@ def _needs_censor(settings: Any) -> bool:
     )
 
 
-def _pack_format(settings: Any) -> str:
-    return str(getattr(settings, "pack_format", "") or "")
-
-
 def check(
     settings: Any,
     channels: Mapping[str, Any] | Iterable[Any] = (),
@@ -225,18 +221,20 @@ def _requirement_reason(
         ``(level, impact)``；不会踩到时返回 None。level 取 ``LEVEL_ERROR``（这次下载会作废）
         或 ``LEVEL_WARN``（只降级，主路径仍可用）。
     """
-    fmt = _pack_format(settings)
     if dep.module == "pyzipper":
-        if getattr(settings, "pack_password", ""):
-            return (
-                LEVEL_ERROR,
-                "已设置打包密码，但缺加密组件：每次下载都会在打包那一刻失败",
-            )
-        return None
+        # pyzipper 在 `core/packer.py` 顶层导入：缺了插件根本加载不起来，跟设没设密码无关。
+        # 以前它只在设了密码时才算问题，那是因为导入被 try/except 兜住了；现在没有兜底，
+        # 再按「没设密码就不算事」判定，会把一个加载期崩溃说成一切正常
+        return (
+            LEVEL_ERROR,
+            "缺少加密组件：插件加载不起来，所有命令都没有反应",
+        )
     if dep.module == "fitz":
-        if fmt == "pdf":
-            return (LEVEL_ERROR, "打包格式选的是 PDF，缺 pymupdf：每次下载都打不出文件")
-        return None
+        # 同样在 `core/packer.py` 顶层导入：不管出不出 PDF，缺了都起不来
+        return (
+            LEVEL_ERROR,
+            "缺少 PDF 组件：插件加载不起来，所有命令都没有反应",
+        )
     if dep.module == "PIL":
         # Pillow 在多个模块的顶层导入（封面、面板、榜单卡片、搜图），缺了插件根本加载不起来，
         # 所以不能像以前那样「只有选了长图或开了打码才算问题」——那会把致命问题说成没事
