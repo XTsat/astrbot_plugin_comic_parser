@@ -73,6 +73,11 @@ from .core.channels.jmcomic.deps import (
     ensure_jmcomic,
     jmcomic_installed,
 )
+from .core.deps_guard import (
+    MissingDependency,
+    ensure_dependencies,
+    missing_dependencies,
+)
 from .core.channel import (
     INTERRUPT_RELOAD,
     BaseChannel,
@@ -656,7 +661,8 @@ class ComicParserPlugin(Star):
         # AI 工具：待确认下载队列；后台任务的强引用集合，避免任务被垃圾回收
         self.pending = PendingDownloads(self.settings.llm_confirm_ttl)
         self._tool_tasks: set[asyncio.Task[None]] = set()
-        # 加载期起的后台任务：补齐禁漫天堂的 jmcomic、准备打码运行时（见 initialize）
+        # 加载期起的后台任务：补齐运行依赖、准备打码运行时（见 initialize）
+        self._deps_task: asyncio.Task[None] | None = None
         self._jm_deps_task: asyncio.Task[None] | None = None
         self._model_task: asyncio.Task[None] | None = None
         self.ranking_service = RankingService(self.channels, self.settings)
@@ -756,12 +762,22 @@ class ComicParserPlugin(Star):
         )
 
     async def initialize(self) -> None:
-        """插件激活时准备打码运行时（依赖 + 权重）。
+        """插件激活时核对运行依赖，并准备打码运行时（依赖 + 权重）。
 
-        放后台任务里：几十 MB 的安装与下载不该拖住插件加载，也不该挡住其它命令。
+        都放后台任务里：几十 MB 的安装与下载不该拖住插件加载，也不该挡住其它命令。
         打码默认关闭，只有「发封面」与「给封面打码」都开着才需要准备。
         """
         await self._sync_llm_tools()
+        # 依赖先按「磁盘上到底有没有」查一遍：AstrBot 自己的补装只在插件导入抛
+        # ModuleNotFoundError 时才触发，而 import 过的包会留在 sys.modules 里，
+        # 文件删了也不影响导入——那条路径在这台机器上永远走不到（见 core/deps_guard.py）
+        try:
+            missing = self._missing_runtime_dependencies()
+        except Exception as exc:
+            missing = []
+            logger.warning(f"[{PLUGIN_NAME}] ⚠️ 运行依赖自检失败，跳过自动补装: {exc}")
+        if missing:
+            self._deps_task = asyncio.create_task(self._install_runtime_dependencies(missing))
         # 启用了禁漫天堂却缺 jmcomic：后台补装（渠道关掉就不管，别打扰人）
         jm_channel = self.channels.get("jmcomic")
         if jm_channel is not None and jm_channel.enabled and not jmcomic_installed():
@@ -770,6 +786,22 @@ class ComicParserPlugin(Star):
             return
         logger.info(f"[{PLUGIN_NAME}] 封面打码已开启，检查运行时依赖与权重")
         self._model_task = asyncio.create_task(self._prepare_censor_runtime())
+
+    def _missing_runtime_dependencies(self) -> list[MissingDependency]:
+        """当前配置需要、但磁盘上确实找不到的依赖。"""
+        return missing_dependencies(
+            pack_format=self.settings.pack_format,
+            channel_names=tuple(self.settings.enabled_channel_names),
+            image_search=self.settings.image_search_enabled,
+        )
+
+    async def _install_runtime_dependencies(self, missing: list[MissingDependency]) -> None:
+        """按依赖清单把缺的补装到磁盘；失败只记日志，不影响下载与打包。"""
+        try:
+            if await ensure_dependencies(missing):
+                logger.info(f"[{PLUGIN_NAME}] 运行依赖已就位，重载插件即可让它们生效")
+        except Exception as exc:
+            logger.warning(f"[{PLUGIN_NAME}] ⚠️ 自动补装依赖出错: {exc}")
 
     async def _prepare_jm_dependency(self) -> None:
         """按需装 jmcomic；失败只记日志，渠道自己会照常报「缺少运行依赖」。"""
