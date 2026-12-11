@@ -103,6 +103,33 @@ _NEED_CRYPTO = (
     "请联系管理员安装依赖，或先清空密码再发一次"
 )
 
+# 库都在、也没抛异常，但产物读回来还是明文：同样失败关闭，绝不发出去
+_CRYPTO_NOT_APPLIED = (
+    "已设置打包密码，但这次产物没能加上密码，已丢弃、不发出去："
+    "重发一次再试，一直这样请联系管理员看日志"
+)
+
+
+def _is_encrypted(path: Path, fmt: str) -> bool:
+    """读产物本身判断它到底加没加密——`encrypted` 要是事实，不能只是配置的回声。
+
+    ZIP 看每个条目的加密标志位（通用标志 bit0），PDF 看打开时是否需要密码；
+    读不出来（文件损坏、格式不认识）一律当没加密，交给上层按失败关闭处理。
+    """
+    try:
+        if fmt == "pdf":
+            with fitz.open(str(path)) as doc:
+                return bool(doc.needs_pass)
+        with zipfile.ZipFile(path) as zf:
+            infos = zf.infolist()
+            return bool(infos) and all(info.flag_bits & 0x1 for info in infos)
+    except Exception as exc:
+        logger.error(
+            f"[{PLUGIN_NAME}] ❌ 加密校验读不出产物（{fmt}）："
+            f"{type(exc).__name__}: {exc}"
+        )
+        return False
+
 
 class Packer:
     """把下载目录打包成用户可收的单文件产物。"""
@@ -127,11 +154,17 @@ class Packer:
         try:
             output_dir.mkdir(parents=True, exist_ok=True)
             if self.fmt == "zip":
-                return self._pack_zip(source_dir, base_name, output_dir)
+                return self._verify_encryption(
+                    self._pack_zip(source_dir, base_name, output_dir)
+                )
             if self.fmt == "pdf":
-                return self._pack_pdf(source_dir, base_name, output_dir)
+                return self._verify_encryption(
+                    self._pack_pdf(source_dir, base_name, output_dir)
+                )
             if self.fmt == "long_img":
-                return self._pack_long_img(source_dir, base_name, output_dir)
+                return self._verify_encryption(
+                    self._pack_long_img(source_dir, base_name, output_dir)
+                )
         except Exception as exc:
             # 没有 traceback 就分不清是坏图、依赖缺失还是磁盘问题，排障只能靠猜
             logger.error(
@@ -141,6 +174,20 @@ class Packer:
             )
             raise
         return self._fail(f"不支持的打包格式：{self.fmt}")
+
+    def _verify_encryption(self, result: PackResult) -> PackResult:
+        """设了密码就回头读一遍产物，确认密码真的落在文件上。
+
+        只在「设了密码 + 打包成功」时校验：没设密码时本来就是明文，不是问题；
+        打包已经失败的结果原样返回，别把真正的失败原因盖成「没加密」。
+        """
+        if not self.password or not result.success or result.output_path is None:
+            return result
+        if _is_encrypted(result.output_path, result.fmt):
+            return result
+        Packer.cleanup(result.output_path)
+        logger.error(f"[{PLUGIN_NAME}] ❌ 产物未加密，已丢弃：{result.output_path}")
+        return self._fail(_CRYPTO_NOT_APPLIED)
 
     # ---- 各格式实现 ----
     #

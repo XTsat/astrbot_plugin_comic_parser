@@ -3385,6 +3385,18 @@ class ComicParserPlugin(Star):
             yield event.plain_result(summary or f"已保存到本地：{outcome.source_dir}")
             return
 
+        if self.settings.pack_password and not outcome.pack.encrypted:
+            # 兜底闸门：设了密码却没加密的文件绝不发出去。用户看到文件名里的密码段会当成
+            # 别人打不开的文件，实际明文乱飞才是真正危险的那种失败
+            logger.error(
+                f"[{PLUGIN_NAME}] ❌ 设了密码但产物未加密，拒绝发送：{sendable}"
+            )
+            yield event.plain_result(
+                "❌ 已设置打包密码，但这次的文件没能加密，按规则不发送。"
+                "重发一次再试；一直这样请联系管理员看日志"
+            )
+            return
+
         neutral_name = self._neutral_file_name(outcome, sendable)
         upload = await self._upload_group_file(event, sendable, neutral_name)
 

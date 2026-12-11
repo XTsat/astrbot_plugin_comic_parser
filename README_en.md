@@ -309,7 +309,7 @@ Off by default; AI-triggered downloads obey the same whitelist / blacklist, work
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | Pack format (`pack_format`) | string | pdf | ZIP archive / PDF / long vertical image / keep on disk only |
-| Pack password (`pack_password`) | string | empty | One global password: ZIP uses AES, PDF uses AES-256; empty means no encryption, and a missing crypto dependency fails loudly instead of sending an unencrypted file |
+| Pack password (`pack_password`) | string | empty | One global password: ZIP uses AES, PDF uses AES-256; empty means no encryption, and a missing crypto dependency fails loudly instead of sending an unencrypted file. The finished file is also read back to confirm the password really took; if it did not, that run is dropped and nothing is sent |
 | Filename template (`filename_template`) | string | id_short_title | Naming rule: "[short ID]title", "[ID]title", "title[ID]", "ID only", "title only", "custom" and the "+password" variants that put the password into the filename |
 | Filename length limit (`filename_max_length`) | int | 100 | Maximum characters in the output filename; longer titles are shortened, and CJK titles are additionally capped by UTF-8 bytes |
 | Custom filename template (`filename_custom`) | string | empty | Only used when "Filename template" is "custom", e.g. `{title}-{id_short}`; placeholders: `{title}`, `{id}` (full ID), `{id_short}` (short ID), `{author}` and `{password}` |

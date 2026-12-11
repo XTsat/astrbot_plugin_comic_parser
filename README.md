@@ -309,7 +309,7 @@
 | 配置项 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
 | 打包格式（`pack_format`） | string | pdf | ZIP 压缩包 / PDF 文档 / 纵向长图 / 不做处理只留本地 |
-| 打包密码（`pack_password`） | string | 空 | 全局唯一的打包密码：ZIP 用 AES、PDF 用 AES-256；留空不加密，缺加密依赖会直接报错，不会悄悄发未加密文件 |
+| 打包密码（`pack_password`） | string | 空 | 全局唯一的打包密码：ZIP 用 AES、PDF 用 AES-256；留空不加密，缺加密依赖会直接报错，不会悄悄发未加密文件。打包完还会回头核对产物真的加了密码——没加上就这次作废、不发文件 |
 | 文件名模板（`filename_template`） | string | id_short_title | 产物文件名规则，可选「[简写ID]标题」「[ID]标题」「标题[ID]」「仅 ID」「仅标题」「自定义模板」等，带「+密码」的会把密码写进文件名 |
 | 文件名长度上限（`filename_max_length`） | int | 100 | 产物文件名最多多少字，超长只截短标题；中文标题会按 UTF-8 字节再收一道 |
 | 自定义文件名模板（`filename_custom`） | string | 空 | 仅在「文件名模板」选「自定义模板」时生效，例如 `{title}-{id_short}`；可用占位符：`{title}` 标题、`{id}` 完整 ID、`{id_short}` 简写 ID、`{author}` 作者、`{password}` 打包密码 |
