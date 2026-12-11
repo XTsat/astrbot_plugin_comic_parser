@@ -79,7 +79,7 @@ def _distribution_installed(names: tuple[str, ...]) -> bool:
     return False
 
 
-def dependency_on_disk(dependency: "health.Dependency") -> bool:
+def dependency_on_disk(dependency: health.Dependency) -> bool:
     """这份依赖是否真的装在这台机器上（同一份依赖可能有好几个 import 名）。"""
     for module in (dependency.module, *dependency.aliases):
         if module_on_disk(module):
@@ -90,19 +90,19 @@ def dependency_on_disk(dependency: "health.Dependency") -> bool:
 
 def _needed_modules(
     *,
-    pack_format: str,
     channel_names: tuple[str, ...],
     image_search: bool,
-) -> list["health.Dependency"]:
+) -> list[health.Dependency]:
     """当前配置真的会用到的依赖（判定口径与 `/comic 测试` 的自检完全一致）。"""
     needed: list[health.Dependency] = []
     for dependency in health.DEPENDENCIES:
         if dependency.module == "pyzipper":
-            # packer 顶层导入：只要插件要打包就得有
+            # 与 core/packer.py 的顶层导入、core/health.py 的判定保持一致：
+            # 打包依赖是加载期就要的，跟设没设密码无关
             needed.append(dependency)
         elif dependency.module == "fitz":
-            if (pack_format or "").lower() == "pdf":
-                needed.append(dependency)
+            # 同上：packer 顶层 import pymupdf，缺了插件加载不起来，跟出不出 PDF 无关
+            needed.append(dependency)
         elif dependency.module == "jmcomic":
             if "jmcomic" in channel_names:
                 needed.append(dependency)
@@ -120,7 +120,6 @@ def _needed_modules(
 
 def missing_dependencies(
     *,
-    pack_format: str,
     channel_names: tuple[str, ...],
     image_search: bool,
 ) -> list[MissingDependency]:
@@ -136,7 +135,6 @@ def missing_dependencies(
             purpose=dependency.purpose,
         )
         for dependency in _needed_modules(
-            pack_format=pack_format,
             channel_names=channel_names,
             image_search=image_search,
         )
@@ -228,8 +226,8 @@ async def ensure_dependencies(
 
 __all__ = [
     "INSTALL_TIMEOUT",
-    "MissingDependency",
     "REQUIREMENTS_PATH",
+    "MissingDependency",
     "dependency_on_disk",
     "ensure_dependencies",
     "missing_dependencies",

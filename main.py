@@ -69,10 +69,6 @@ from .core import (
     describe_websites,
     resolve_link,
 )
-from .core.channels.jmcomic.deps import (
-    ensure_jmcomic,
-    jmcomic_installed,
-)
 from .core.deps_guard import (
     MissingDependency,
     ensure_dependencies,
@@ -663,7 +659,6 @@ class ComicParserPlugin(Star):
         self._tool_tasks: set[asyncio.Task[None]] = set()
         # 加载期起的后台任务：补齐运行依赖、准备打码运行时（见 initialize）
         self._deps_task: asyncio.Task[None] | None = None
-        self._jm_deps_task: asyncio.Task[None] | None = None
         self._model_task: asyncio.Task[None] | None = None
         self.ranking_service = RankingService(self.channels, self.settings)
         # 本会话最近一次列表是谁出的（search / ranking）：序号下载与翻页按它决定先问谁
@@ -778,10 +773,6 @@ class ComicParserPlugin(Star):
             logger.warning(f"[{PLUGIN_NAME}] ⚠️ 运行依赖自检失败，跳过自动补装: {exc}")
         if missing:
             self._deps_task = asyncio.create_task(self._install_runtime_dependencies(missing))
-        # 启用了禁漫天堂却缺 jmcomic：后台补装（渠道关掉就不管，别打扰人）
-        jm_channel = self.channels.get("jmcomic")
-        if jm_channel is not None and jm_channel.enabled and not jmcomic_installed():
-            self._jm_deps_task = asyncio.create_task(self._prepare_jm_dependency())
         if not self._needs_censor_runtime():
             return
         logger.info(f"[{PLUGIN_NAME}] 封面打码已开启，检查运行时依赖与权重")
@@ -790,7 +781,6 @@ class ComicParserPlugin(Star):
     def _missing_runtime_dependencies(self) -> list[MissingDependency]:
         """当前配置需要、但磁盘上确实找不到的依赖。"""
         return missing_dependencies(
-            pack_format=self.settings.pack_format,
             channel_names=tuple(self.settings.enabled_channel_names),
             image_search=self.settings.image_search_enabled,
         )
@@ -802,14 +792,6 @@ class ComicParserPlugin(Star):
                 logger.info(f"[{PLUGIN_NAME}] 运行依赖已就位，重载插件即可让它们生效")
         except Exception as exc:
             logger.warning(f"[{PLUGIN_NAME}] ⚠️ 自动补装依赖出错: {exc}")
-
-    async def _prepare_jm_dependency(self) -> None:
-        """按需装 jmcomic；失败只记日志，渠道自己会照常报「缺少运行依赖」。"""
-        try:
-            if await ensure_jmcomic():
-                logger.info(f"[{PLUGIN_NAME}] 禁漫天堂的依赖已就位")
-        except Exception as exc:
-            logger.warning(f"[{PLUGIN_NAME}] ⚠️ 自动安装 jmcomic 出错: {exc}")
 
     def _needs_censor_runtime(self) -> bool:
         """打码运行时是否用得上：开了打码，并且确实有要打码的图。
