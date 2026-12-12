@@ -420,7 +420,17 @@ FILENAME_LENGTH_RANGE: Final = (20, 150)
 # 200 字节而不是 255：给 ".zip" 后缀和重名时的 "_2" 留余量
 FILENAME_MAX_BYTES: Final = 200
 
-# 文件名替换词表不在这里定义：它是用户在配置里**看得见、改得动**的一张表，初始内容
+# 默认仅映射打包输出，保留旧配置的作用范围；其余展示由管理员按需勾选。
+DEFAULT_FILENAME_REPLACE_SCOPES: Final = ("package",)
+FILENAME_REPLACE_SCOPES: Final = (
+    "package",
+    "search",
+    "image_search",
+    "ranking",
+    "info",
+)
+
+# 标题映射词表不在这里定义：它是用户在配置里**看得见、改得动**的一张表，初始内容
 # （常见风控词 → 无害写法）就是 `_conf_schema.json` 中 `packing.filename_replace` 的
 # 默认值，由 AstrBot 在首次加载时写进插件配置；代码只按配置里那张表做事，不再内置
 # 第二份，避免两边漂移。

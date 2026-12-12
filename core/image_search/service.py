@@ -8,13 +8,15 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from ...domain import PluginSettings
+from ...utils.filename import apply_replacements
 from ..estimate import size_text_for
 from ..result_line import INDENT, render_item
+from ..title_mapping import replacement_rules_for
 from .constants import (
     CHINESE_LANGS,
     HIGH_CONFIDENCE,
@@ -54,9 +56,11 @@ class ImageSearchHit:
         """展示用标题：没有标题时退回「来源 + ID」，避免消息里出现空标题。"""
         return self.title_within(TITLE_LIMIT)
 
-    def title_within(self, limit: int) -> str:
+    def title_within(
+        self, limit: int, replace_rules: Sequence[tuple[str, str]] = ()
+    ) -> str:
         """按给定字数上限压平并截断标题；上限可配置，长标题不该在列表里被硬截。"""
-        title = " ".join(self.title.split())
+        title = " ".join(apply_replacements(self.title, replace_rules).split())
         if limit > 0 and len(title) > limit:
             title = title[: limit - 1] + "…"
         if title:
@@ -272,6 +276,7 @@ def render_report(
     # 整页都是中文版本时语言一律不写：默认就只留中文，逐条重复「简体中文」是噪音。
     # 只有混进非中文版本时，语言才成了「这条要不要下」的判断依据
     show_language = not all(hit.is_chinese for hit in hits)
+    replace_rules = replacement_rules_for(settings, "image_search")
     for index, hit in enumerate(hits, 1):
         flag = "🟢" if hit.score >= HIGH_CONFIDENCE else "🟡"
         if index > 1:
@@ -280,7 +285,7 @@ def render_report(
         lines.extend(
             render_item(
                 index,
-                hit.title_within(title_limit),
+                hit.title_within(title_limit, replace_rules),
                 badge=f"{flag} ",
                 comic_id=hit.comic_id,
                 page_count=hit.page_count,

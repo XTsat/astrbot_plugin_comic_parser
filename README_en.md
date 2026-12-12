@@ -32,6 +32,7 @@
 - **Download only some chapters**: `/jm <ID> 章节` lists the chapter table, then `/jm <ID> 章节 1-20` downloads just those (also `3`, `100-`, `最新5`, `1-5,9`); a default range can be set in the settings
 - **Unified packing**: every download becomes a ZIP archive, a PDF or a long vertical image, or can simply stay on disk; a format word at the end of the command overrides it for that one download
 - **Encryption**: set one pack password and it applies, ZIP with AES and PDF with AES-256
+- **Title mapping**: every channel shares one replacement table, with selectable scopes for packed output, search results, image-search results, text and image rankings, and work details, chapter lists and download summaries; only packed output is selected by default
 - **Visible progress**: the bot reacts on your command message by default (downloading → done / failed), and you can switch to text progress or turn it off
 - **Pause at the deadline, resume later**: a request that runs too long stops and keeps the images it already fetched, and `/comic retry` continues from there; `/comic retry 全部` picks up every interrupted comic at once
 - **Queueing and limits**: a global concurrency limit plus per-comic timeout and retry, so several users cannot overload the host
@@ -304,7 +305,7 @@ Off by default; AI-triggered downloads obey the same whitelist / blacklist, work
 ### Packing and delivery
 
 <details>
-<summary>Packing and delivery (13 options)</summary>
+<summary>Packing and delivery (14 options)</summary>
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
@@ -313,8 +314,9 @@ Off by default; AI-triggered downloads obey the same whitelist / blacklist, work
 | Filename template (`filename_template`) | string | id_short_title | Naming rule: "[short ID]title", "[ID]title", "title[ID]", "ID only", "title only", "custom" and the "+password" variants that put the password into the filename |
 | Filename length limit (`filename_max_length`) | int | 100 | Maximum characters in the output filename; longer titles are shortened, and CJK titles are additionally capped by UTF-8 bytes |
 | Custom filename template (`filename_custom`) | string | empty | Only used when "Filename template" is "custom", e.g. `{title}-{id_short}`; placeholders: `{title}`, `{id}` (full ID), `{id_short}` (short ID), `{author}` and `{password}` |
-| Enable filename replacement (`filename_sanitize`) | bool | true | Master switch: turning it off disables the whole replacement table while the list stays intact, so it can be switched back on at any time instead of deleting rows |
-| Filename replacement rules (`filename_replace`) | list | See defaults | One `source=replacement` per line, pre-filled with rules for common terms; some use similar-sounding characters to keep titles recognizable. Edit row by row or paste many lines at once for batch import, and an empty replacement deletes the word. Add or revise rules manually in previously saved lists. Only the title and author are rewritten, never the work ID or password |
+| Enable title mapping (`filename_sanitize`) | bool | true | Master switch for every channel: applies the title mapping rules only in the selected scopes. Turning it off disables all scopes and keeps the selections and rules for later use |
+| Title mapping scopes (`filename_replace_scopes`) | list | ['package'] | Shared by every channel; select packed output (`package`), search results (`search`), image-search results (`image_search`), text and image rankings (`ranking`), or work details, chapter lists and download summaries (`info`). Only packed output is selected by default; deselect everything to disable mapping |
+| Title mapping rules (`filename_replace`) | list | See defaults | Shared by every channel and selected scope: one `source=replacement` per line, replacing titles and authors in the output. Common rules are pre-filled, some with similar-sounding characters. Edit rows or paste multiple lines; an empty replacement deletes the word. Update previously saved lists manually. Only output changes; search keywords, work IDs, pack passwords and original data stay intact |
 | Upload to group files (`upload_to_group_file`) | bool | true | After a group download the file goes into the target folder; group chats + OneBot only |
 | Group file folder (`group_file_folder`) | string | 漫画 | Target folder name (case-insensitive); empty means the group file root |
 | Auto-create group folder (`group_file_create_folder`) | bool | true | Create the folder when missing (bot must be admin/owner), else fall back to the root |

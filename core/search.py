@@ -45,6 +45,7 @@ from .channel import BaseChannel, search_proxy_override
 from .estimate import size_text_for
 from .result_line import render_item, starts_item
 from .search_query import parse_search_query
+from .title_mapping import map_title
 
 _WHITESPACE = re.compile(r"\s+")
 # 标题/作者的展示上限：搜索结果里常有整段宣传语，原样发出去会刷屏
@@ -94,6 +95,7 @@ class _SearchSession:
     has_more: dict[str, bool] = field(default_factory=dict)
     totals: dict[str, int | None] = field(default_factory=dict)
     entries: list[tuple[str, SearchItem]] = field(default_factory=list)
+    mapping_scope: str = "search"
 
 
 class SearchService:
@@ -662,7 +664,12 @@ class SearchService:
         return channel, str(item.comic_id)
 
     def remember_items(
-        self, session_id: str, items: list[SearchItem], *, query_text: str = ""
+        self,
+        session_id: str,
+        items: list[SearchItem],
+        *,
+        query_text: str = "",
+        mapping_scope: str = "search",
     ) -> bool:
         """把一次外部列表（如搜图命中）登记成本会话「最近一次搜索结果」。
 
@@ -673,6 +680,7 @@ class SearchService:
             session_id: 会话标识（与关键词搜索同一套）。
             items: 按展示顺序排列的命中，每条必须带可用的渠道名与规范 ID。
             query_text: 记账用的关键词文本，只影响会话元信息与提示文案。
+            mapping_scope: 列表的标题映射范围；搜图复用翻页时保持搜图设置。
 
         Returns:
             是否登记成功；会话为空或条目为空时返回 False。
@@ -706,6 +714,7 @@ class SearchService:
         )
         if session is None:
             return False
+        session.mapping_scope = mapping_scope
         self._store_session(session_id, session)
         self._searched_at[session_id] = time.monotonic()
         return True
@@ -840,6 +849,7 @@ class SearchService:
                     item,
                     channel,
                     show_channel=session.aggregate,
+                    mapping_scope=session.mapping_scope,
                 )
             )
         if extra:
@@ -889,14 +899,20 @@ class SearchService:
         item: SearchItem,
         channel: BaseChannel | None,
         show_channel: bool,
+        mapping_scope: str = "search",
     ) -> list[str]:
         raw_title = str(getattr(item, "title", "")) or str(
             getattr(item, "display_title", "")
         )
-        title = self._clip(raw_title, _TITLE_LIMIT)
+        title = self._clip(
+            map_title(raw_title, self.settings, mapping_scope), _TITLE_LIMIT
+        )
         if not title:
             title = f"{channel.display_name if channel else item.channel} 作品"
-        author = self._clip(getattr(item, "author", ""), _AUTHOR_LIMIT)
+        author = self._clip(
+            map_title(getattr(item, "author", ""), self.settings, mapping_scope),
+            _AUTHOR_LIMIT,
+        )
         tag = ""
         if show_channel:
             name = channel.display_name if channel else item.channel

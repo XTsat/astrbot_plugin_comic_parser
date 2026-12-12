@@ -134,7 +134,7 @@
 |---|---|---|
 | `packing.pack_format` / `packing.pack_password` | string / string | 打包加密（`core/packer.py`） |
 | `packing.filename_template` / `packing.filename_custom` / `packing.filename_max_length` | string / string / int | 产物文件名（`utils/filename.py`） |
-| `packing.filename_sanitize` / `packing.filename_replace` | bool / list | 文件名替换：总开关 + 一行一条「原词=替换词」的全量词表，初始值即内置风控词表（`utils/filename.py`、`core/task.py`） |
+| `packing.filename_sanitize` / `packing.filename_replace_scopes` / `packing.filename_replace` | bool / list / list | 标题映射：所有渠道共用的总开关、范围多选与一行一条「原词=替换词」的全量词表；默认范围仅 `package`，空选择合法，非列表值回落默认。范围为打包输出（`package`）、搜索结果（`search`）、搜图结果（`image_search`）、排行榜文字与图片（`ranking`）、简介/章节目录/下载摘要（`info`）；只映射输出的标题与作者，不改搜索关键词、作品 ID、密码或原始数据 |
 | `packing.upload_to_group_file` / `packing.group_file_folder` / `packing.group_file_create_folder` | bool / string / bool | 群文件交付（`core/group_file.py`） |
 | `packing.download_dir` | string | 仅本地保存目录 |
 | `packing.auto_delete_after_send` / `packing.clean_temp_on_start` | bool / bool | 交付与清理（`main.py`） |

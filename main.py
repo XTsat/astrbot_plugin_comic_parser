@@ -100,6 +100,7 @@ from .core.image_search.constants import (
 )
 from .core.packer import Packer
 from .core.ranking import RankingResult, board_label, parse_board
+from .core.title_mapping import map_title, replacement_rules_for
 from .domain import (
     ChapterError,
     ChapterSpec,
@@ -703,6 +704,7 @@ class ComicParserPlugin(Star):
             censor_padding=self.settings.cover_censor_padding,
             full_censor_area=self.settings.cover_full_censor_area,
             cache_ttl=self.settings.ranking_cache_ttl,
+            replace_rules=replacement_rules_for(self.settings, "ranking"),
         )
         # 插件视图 views/panel：拿同一套检测器与打码函数试封面打码，参数由页面自带
         self.panel = PanelService(
@@ -2324,10 +2326,10 @@ class ComicParserPlugin(Star):
         lines = [f"找到 {len(entries)} 条结果（回复序号即可下载）："]
         for index, (channel_name, item) in enumerate(entries, start=1):
             display = getattr(self.channels.get(channel_name), "display_name", channel_name)
-            author = f"，{item.author}" if item.author else ""
-            lines.append(
-                f"{index}. [{display}] {item.display_title}（ID {item.comic_id}{author}）"
-            )
+            title = map_title(item.display_title, self.settings, "search")
+            mapped_author = map_title(item.author, self.settings, "search")
+            author = f"，{mapped_author}" if mapped_author else ""
+            lines.append(f"{index}. [{display}] {title}（ID {item.comic_id}{author}）")
         lines.append("要下载时把序号或作品链接告诉我即可。")
         return "\n".join(lines)
 
@@ -2514,7 +2516,7 @@ class ComicParserPlugin(Star):
             SearchItem(
                 channel=hit.channel,
                 comic_id=hit.comic_id,
-                title=hit.display_title,
+                title=hit.title or hit.title_within(0),
                 # 页数一并带进会话：回序号下载后再翻页/看列表时，这一本不用重新补
                 page_count=hit.page_count,
             )
@@ -2524,7 +2526,9 @@ class ComicParserPlugin(Star):
         if not items or len(items) != len(hits):
             return 0
         session_id = str(getattr(event, "unified_msg_origin", "") or "")
-        if not self.search_service.remember_items(session_id, items, query_text="搜图"):
+        if not self.search_service.remember_items(
+            session_id, items, query_text="搜图", mapping_scope="image_search"
+        ):
             return 0
         self._mark_index_source(session_id, "search")
         return len(items)
@@ -3084,7 +3088,7 @@ class ComicParserPlugin(Star):
         )
         lines = [header]
         for entry in shown:
-            title = entry.title.strip()
+            title = map_title(entry.title, self.settings, "info").strip()
             if len(title) > CHAPTER_TITLE_LIMIT:
                 title = f"{title[:CHAPTER_TITLE_LIMIT]}…"
             pages = f"（{entry.pages}P）" if entry.pages else ""
@@ -3145,9 +3149,11 @@ class ComicParserPlugin(Star):
                 urls_for=getattr(channel, "sample_image_urls", None),
                 size_of=getattr(channel, "sample_image_size", None),
             )
-        lines = [f"📖 {channel.display_name} · {meta.display_title}"]
-        if meta.author:
-            lines.append(f"作者：{meta.author}")
+        title = map_title(meta.display_title, self.settings, "info")
+        author = map_title(meta.author, self.settings, "info")
+        lines = [f"📖 {channel.display_name} · {title}"]
+        if author:
+            lines.append(f"作者：{author}")
         if meta.page_count:
             lines.append(f"页数：{meta.page_count}")
         size_text = size_line(meta, self.settings)
@@ -4127,9 +4133,11 @@ class ComicParserPlugin(Star):
         # 摘要里写明实际走的渠道：命令名只是入口，贴别的站点链接会把它带到对应站点
         channel = self.channels.get(outcome.meta.channel)
         label = channel.display_name if channel else outcome.meta.channel
-        lines = [f"✅ {label} · {outcome.meta.display_title}"]
-        if outcome.meta.author:
-            lines.append(f"作者：{outcome.meta.author}")
+        title = map_title(outcome.meta.display_title, self.settings, "info")
+        author = map_title(outcome.meta.author, self.settings, "info")
+        lines = [f"✅ {label} · {title}"]
+        if author:
+            lines.append(f"作者：{author}")
         if outcome.meta.tags:
             lines.append(self._tag_line(outcome.meta.tags))
         if outcome.chapters_label:

@@ -19,6 +19,7 @@ import hashlib
 import json
 import shutil
 import time
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,6 +47,7 @@ from ..domain.constants import (
     RANKING_MAX_COMBINED_HEIGHT,
 )
 from ..utils.font import TextFont, load_font
+from ..utils.filename import apply_replacements
 from ..utils.title import has_ai_mark
 from .channel import BaseChannel
 from .nsfw import Detector, censor_cover, censor_full_image
@@ -182,6 +184,7 @@ class RankingCardRenderer:
         censor_padding: int = 12,
         full_censor_area: float = 0.3,
         cache_ttl: int = 0,
+        replace_rules: Sequence[tuple[str, str]] = (),
     ) -> None:
         self.temp_root = temp_root
         self.detector = detector
@@ -197,6 +200,7 @@ class RankingCardRenderer:
         # 成型图片的复用时长（秒）：同一批榜单内容 + 同一套参数在期内直接返回原图，
         # 0 表示不缓存（与「榜单缓存时长」同一个开关，数据不缓存时图也不该缓存）
         self.cache_ttl = max(0, int(cache_ttl))
+        self.replace_rules = tuple(replace_rules)
 
     # ---- 对外 ----
     async def render(
@@ -420,6 +424,7 @@ class RankingCardRenderer:
             "nav": nav_hint,
             "heads": show_heads,
             "grid": [self.columns, self.page_size, self.show_author, self.show_id],
+            "replace_rules": self.replace_rules,
             "censor": [
                 self.censor,
                 self.censor_style,
@@ -954,10 +959,14 @@ class RankingCardRenderer:
             (255, 255, 255),
         )
 
-        # 标题（最多两行）与作者/页数；标题原样画，AI 标记另外做成封面角标
+        # AI 标记按原文识别，标题映射只影响本次绘制与排版。
         text_top = top + cover_h + 12
         raw_title = item.title or item.display_title
-        title_lines = title_font.wrap(raw_title, cell_w, RANKING_CARD_TITLE_LINES)
+        title_lines = title_font.wrap(
+            apply_replacements(raw_title, self.replace_rules),
+            cell_w,
+            RANKING_CARD_TITLE_LINES,
+        )
         for line_index, line in enumerate(title_lines):
             title_font.draw(
                 draw,
@@ -986,7 +995,7 @@ class RankingCardRenderer:
             )
         meta_parts: list[str] = []
         if self.show_author and item.author.strip():
-            author = item.author.strip()
+            author = apply_replacements(item.author, self.replace_rules).strip()
             if len(author) > RANKING_CARD_AUTHOR_CHARS:
                 author = author[: RANKING_CARD_AUTHOR_CHARS - 1] + "…"
             meta_parts.append(author)

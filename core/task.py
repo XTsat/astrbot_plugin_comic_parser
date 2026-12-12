@@ -46,10 +46,10 @@ from ..domain.constants import (
 from ..utils import (
     build_fallback_name,
     build_package_name,
-    build_replace_rules,
     describe_pack_format,
     format_size,
 )
+from .title_mapping import replacement_rules_for
 from .channel import (
     INTERRUPT_RELOAD,
     BaseChannel,
@@ -724,9 +724,7 @@ class DownloadTask:
     # ---- 打包与清理 ----
 
     def _pack(self, downloaded: DownloadedComic, meta: ComicMeta) -> PackResult:
-        replace_rules = build_replace_rules(
-            self.settings.filename_sanitize, self.settings.filename_replace
-        )
+        replace_rules = replacement_rules_for(self.settings, "package")
         base_name = build_package_name(
             title=meta.display_title,
             comic_id=meta.comic_id,

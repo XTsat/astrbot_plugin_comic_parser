@@ -40,6 +40,7 @@ from ..utils import truncate_keep_tail
 from ..utils.title import AI_MARK_BADGE, has_ai_mark
 from .channel import BaseChannel, search_proxy_override
 from .result_line import render_item, starts_item
+from .title_mapping import map_title
 
 _WHITESPACE = re.compile(r"\s+")
 # 标题/作者的展示上限：榜单里的标题常带整段宣传语，原样发出去会刷屏。
@@ -920,12 +921,17 @@ class RankingService:
 
     def _format_item(self, index: int, item: RankingItem) -> list[str]:
         raw_title = item.title or item.display_title
-        title = self._clip(raw_title, _TITLE_LIMIT) or "（无标题作品）"
+        title = (
+            self._clip(map_title(raw_title, self.settings, "ranking"), _TITLE_LIMIT)
+            or "（无标题作品）"
+        )
         mark = f" · {AI_MARK_BADGE}" if has_ai_mark(raw_title) else ""
         return render_item(
             index,
             title,
-            author=self._clip(item.author, _AUTHOR_LIMIT),
+            author=self._clip(
+                map_title(item.author, self.settings, "ranking"), _AUTHOR_LIMIT
+            ),
             comic_id=item.comic_id,
             page_count=item.page_count,
             mark=mark,

@@ -29,6 +29,7 @@ from .constants import (
     DEFAULT_COVER_SEND,
     DEFAULT_DOWNLOAD_TIMEOUT,
     DEFAULT_FILENAME_MAX_LENGTH,
+    DEFAULT_FILENAME_REPLACE_SCOPES,
     DEFAULT_FILENAME_TEMPLATE,
     DEFAULT_GROUP_FILE_FOLDER,
     DEFAULT_LLM_CONFIRM_TTL,
@@ -90,6 +91,7 @@ from .constants import (
     DEFAULT_SEARCH_TIMEOUT,
     DEFAULT_SEGMENT_TIMEOUT,
     FILENAME_LENGTH_RANGE,
+    FILENAME_REPLACE_SCOPES,
     LLM_CONFIRM_TTL_RANGE,
     LLM_MAX_RESULTS_LIMIT,
     FILENAME_TEMPLATES,
@@ -165,7 +167,7 @@ def _as_str_list(raw: Any) -> list[str]:
 
 
 def _as_replace_pairs(raw: Any) -> list[tuple[str, str]]:
-    """把「文件名替换规则」的一行一条 ``原词=替换词`` 收敛成 ``(原词, 替换词)``。
+    """把「标题映射规则」的一行一条 ``原词=替换词`` 收敛成 ``(原词, 替换词)``。
 
     没有等号的行、原词为空的行都跳过（新加还没填的条目就是空的）；替换词可以为空，
     表示把命中的词删掉。同一个原词出现多次时由调用方按「后写的为准」处理。
@@ -190,7 +192,7 @@ def _as_choice_list(
 ) -> list[str]:
     """多选框的值：只留认识的项，顺序按常量走。
 
-    用户把选项全取消（存成空列表）是合法的「暂时不拦任何东西」，不能回落成默认值；
+    用户把选项全取消（存成空列表）是合法的「暂时不启用任何范围」，不能回落成默认值；
     只有类型写错（存成字符串、null）才回落到默认值。
     """
     if not isinstance(raw, list):
@@ -219,8 +221,11 @@ class PluginSettings:
     filename_template: str = DEFAULT_FILENAME_TEMPLATE
     filename_custom: str = ""
     filename_max_length: int = DEFAULT_FILENAME_MAX_LENGTH
-    # 文件名替换：总开关 + 「原词 → 替换词」条目（初始词表来自 schema 默认值）
+    # 标题映射：总开关、作用范围与规则（初始词表来自 schema 默认值）
     filename_sanitize: bool = True
+    filename_replace_scopes: list[str] = field(
+        default_factory=lambda: list(DEFAULT_FILENAME_REPLACE_SCOPES)
+    )
     filename_replace: list[tuple[str, str]] = field(default_factory=list)
     auto_delete_after_send: bool = True
     upload_to_group_file: bool = True
@@ -453,6 +458,11 @@ class PluginSettings:
             filename_custom=_as_str(packing.get("filename_custom")),
             filename_max_length=filename_max_length,
             filename_sanitize=filename_sanitize,
+            filename_replace_scopes=_as_choice_list(
+                packing.get("filename_replace_scopes"),
+                FILENAME_REPLACE_SCOPES,
+                DEFAULT_FILENAME_REPLACE_SCOPES,
+            ),
             filename_replace=filename_replace,
             auto_delete_after_send=_as_bool(
                 packing.get("auto_delete_after_send"), True
