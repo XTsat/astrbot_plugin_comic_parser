@@ -527,6 +527,7 @@
   },
   "access": {
     "type": "object",
+    "collapsed": true,
     "description": "会话与限制",
     "hint": "决定哪些会话能触发下载、多久内不重复下载同一本",
     "items": {
@@ -589,6 +590,7 @@
   },
   "download": {
     "type": "object",
+    "collapsed": true,
     "description": "下载与网络",
     "hint": "网络出口、进度提示、并发上限、超时重试与断点",
     "items": {
@@ -724,6 +726,7 @@
   },
   "packing": {
     "type": "object",
+    "collapsed": true,
     "description": "打包与交付",
     "hint": "产物形态（格式 / 密码 / 文件名）、交付方式（群文件），以及本地留存与清理",
     "items": {
@@ -895,6 +898,7 @@
   },
   "cover": {
     "type": "object",
+    "collapsed": true,
     "description": "封面与模型",
     "hint": "下载完成后是否单独发一张封面，以及用本地模型自动识别裸露部位并打分、打码",
     "items": {
@@ -923,6 +927,7 @@
       },
       "censor": {
         "type": "object",
+        "collapsed": true,
         "description": "打码",
         "hint": "默认关闭。用本地模型自动识别封面上的裸露部位（乳头、性器、性交画面等）并只糊这些位置，其余画面保留；开了打码却没有模型或检测失败时不发封面并提示，绝不发未打码的图",
         "items": {
@@ -991,6 +996,7 @@
       },
       "model": {
         "type": "object",
+        "collapsed": true,
         "description": "模型与检测",
         "hint": "本地 ONNX 模型（基于 EraX-NSFW-V1.0，Apache-2.0，由上游 .pt 导出）：权重不随插件分发，可按开关自动下载",
         "items": {
@@ -1064,6 +1070,7 @@
   },
   "probe": {
     "type": "object",
+    "collapsed": true,
     "description": "下载前测速",
     "hint": "下载前同时探测所有候选域名/图床，把最快的排到最前面；站点镜像「连得上但极慢」时因此不必干等。探测永远只是锦上添花，测不出来就按你填写的顺序依次降级",
     "items": {
@@ -1110,6 +1117,7 @@
   },
   "search": {
     "type": "object",
+    "collapsed": true,
     "description": "搜索",
     "hint": "在命令后面加 sou 触发搜索：/jm sou 关键词 只搜 JM，/comic sou 关键词 一次搜所有支持的渠道；聚合搜索时某个渠道超时会自动跳过，不会拖住整条命令",
     "items": {
@@ -1201,6 +1209,7 @@
   },
   "llm": {
     "type": "object",
+    "collapsed": true,
     "description": "AI 工具",
     "hint": "让聊天里的模型调用插件能力：搜漫画、按链接或渠道 ID 下载。默认关闭；开启后模型只在用户明确要求时触发，下载前可能需要确认。",
     "items": {
@@ -1266,6 +1275,7 @@
   },
   "image_search": {
     "type": "object",
+    "collapsed": true,
     "description": "搜图",
     "hint": "丢一张截图找出作品，并直接给出可发送的下载命令；与关键词搜索、下载互不影响",
     "items": {
@@ -1337,6 +1347,7 @@
   },
   "ranking": {
     "type": "object",
+    "collapsed": true,
     "description": "排行榜",
     "hint": "命令后加「排行」触发：/comic 排行 一次聚合所有渠道，/jm 排行 只看一个渠道；可跟时间窗（日榜/周榜/月榜/总榜），省略时用下面的默认窗口",
     "items": {
@@ -1459,6 +1470,7 @@
       },
       "image": {
         "type": "object",
+        "collapsed": true,
         "description": "图片版",
         "hint": "卡片渲染用项目已有的 Pillow；打码跟随「封面与模型 → 打码」那一组开关，不在这里重复设置",
         "items": {
