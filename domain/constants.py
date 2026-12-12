@@ -420,6 +420,11 @@ FILENAME_LENGTH_RANGE: Final = (20, 150)
 # 200 字节而不是 255：给 ".zip" 后缀和重名时的 "_2" 留余量
 FILENAME_MAX_BYTES: Final = 200
 
+# 文件名替换词表不在这里定义：它是用户在配置里**看得见、改得动**的一张表，初始内容
+# （常见风控词 → 无害写法）就是 `_conf_schema.json` 中 `packing.filename_replace` 的
+# 默认值，由 AstrBot 在首次加载时写进插件配置；代码只按配置里那张表做事，不再内置
+# 第二份，避免两边漂移。
+
 # 长图打包参数：统一宽度后纵向拼接，超过单段上限则分段打包
 LONG_IMG_WIDTH: Final = 1200
 LONG_IMG_MAX_STRIP_HEIGHT: Final = 12000
@@ -849,3 +854,7 @@ PANEL_MODEL_UPLOAD_MAX_BYTES: Final = 256 * 1024 * 1024
 PANEL_CHANNEL_TIMEOUT: Final = 30.0
 # 面板「设置」页跳过的配置组：渠道是 template_list（条目多、结构深），留给 AstrBot 设置页
 PANEL_SETTINGS_SKIP_GROUPS: Final = ("channels",)
+# 面板「设置」页跳过的单项：文件名替换词表动辄几十条，面板那边只有「一行逗号分隔」的
+# 输入，既塞不下也没法逐条改，留给 AstrBot 设置页（那边能逐条改、也能整段粘贴）；面板
+# 仍可改它的总开关
+PANEL_SETTINGS_SKIP_KEYS: Final = ("packing.filename_replace",)

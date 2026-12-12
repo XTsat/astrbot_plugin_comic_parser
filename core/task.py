@@ -46,6 +46,7 @@ from ..domain.constants import (
 from ..utils import (
     build_fallback_name,
     build_package_name,
+    build_replace_rules,
     describe_pack_format,
     format_size,
 )
@@ -723,6 +724,9 @@ class DownloadTask:
     # ---- 打包与清理 ----
 
     def _pack(self, downloaded: DownloadedComic, meta: ComicMeta) -> PackResult:
+        replace_rules = build_replace_rules(
+            self.settings.filename_sanitize, self.settings.filename_replace
+        )
         base_name = build_package_name(
             title=meta.display_title,
             comic_id=meta.comic_id,
@@ -732,6 +736,7 @@ class DownloadTask:
             author=meta.author,
             short_id=self.channel.short_id(meta.comic_id),
             name_limit=self.settings.filename_max_length,
+            replace_rules=replace_rules,
         )
         if self.pack_format == "none":
             return self._keep_local(downloaded, base_name)

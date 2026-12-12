@@ -54,6 +54,7 @@ from ..domain.constants import (
     PANEL_MAX_UPLOAD_BYTES,
     PANEL_MODEL_UPLOAD_MAX_BYTES,
     PANEL_SETTINGS_SKIP_GROUPS,
+    PANEL_SETTINGS_SKIP_KEYS,
     NSFW_MODEL_PRESETS,
     PLUGIN_NAME,
 )
@@ -264,6 +265,13 @@ class PanelService:
                     "reason": "渠道模板条目多、结构深，请用 AstrBot 的设置页改（这里能看它的启用情况）",
                 }
                 for key in PANEL_SETTINGS_SKIP_GROUPS
+            ]
+            + [
+                {
+                    "key": key,
+                    "reason": "条数多的长词表，请用 AstrBot 的设置页改（面板这边只放了总开关）",
+                }
+                for key in PANEL_SETTINGS_SKIP_KEYS
             ],
             "writable": self._config_writer is not None,
         }
@@ -1060,6 +1068,9 @@ def _walk_schema(
             continue
         path = f"{prefix}.{key}"
         field_type = str(node.get("type") or "string")
+        # 一行一条的长词表不收进面板：这里只有「一行逗号分隔」的输入，几十条挤不下、回写还会串
+        if path in PANEL_SETTINGS_SKIP_KEYS:
+            continue
         if field_type == "object" and isinstance(node.get("items"), Mapping):
             label = str(node.get("description") or key)
             flat.extend(_walk_schema(node["items"], path, label))

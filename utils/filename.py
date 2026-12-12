@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from ..domain.constants import (
     DEFAULT_FILENAME_MAX_LENGTH,
@@ -69,6 +70,38 @@ def resolve_template(template: str, custom_template: str = "") -> str:
     ]
 
 
+def parse_replace_rules(items: Sequence[tuple[str, str]]) -> dict[str, str]:
+    """把 ``(原词, 替换词)`` 条目收敛成「原词 → 替换词」字典。
+
+    同一个原词写了多条时以最后一条为准（后写的覆盖先写的），替换词可以是空串，
+    表示把命中的词删掉。
+    """
+    return {source: target for source, target in items if source}
+
+
+def build_replace_rules(
+    enabled: bool, entries: Sequence[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """把配置里的替换条目整理成可用的规则，长的原词先替换。
+
+    总开关关闭时返回空规则：词表本身留在配置里，随时能再打开，不必逐条删除。
+    返回按原词长度降序排列：先替换长词，避免长词被更短的规则抢先命中、也避免短词把
+    长词拆坏。
+    """
+    if not enabled:
+        return []
+    rules = parse_replace_rules(entries)
+    return sorted(rules.items(), key=lambda item: len(item[0]), reverse=True)
+
+
+def apply_replacements(text: str, rules: Sequence[tuple[str, str]]) -> str:
+    """按给定顺序对文本做字面替换（规则已按原词长度降序）。"""
+    for source, target in rules:
+        if source in text:
+            text = text.replace(source, target)
+    return text
+
+
 def build_package_name(
     title: str,
     comic_id: str,
@@ -78,13 +111,18 @@ def build_package_name(
     author: str = "",
     short_id: str = "",
     name_limit: int = DEFAULT_FILENAME_MAX_LENGTH,
+    replace_rules: Sequence[tuple[str, str]] = (),
 ) -> str:
     """按模板生成本次打包的基名（不含扩展名）。
 
     密码是否出现在文件名里由模板决定：模板带 `{password}` 才写，没设密码时该段整体去掉。
     `short_id` 是渠道给的 ID 简写，留空时退回完整 ID，模板里写 `{id_short}` 才会用到。
     `name_limit` 是用户配置的长度上限（字符数），超长时只截标题，不截密码段。
+    `replace_rules` 是「原词→替换词」列表，只作用于标题与作者，不碰 ID 与密码。
     """
+    if replace_rules:
+        title = apply_replacements(title, replace_rules)
+        author = apply_replacements(author, replace_rules)
     pattern = resolve_template(template, custom_template)
     if not password:
         pattern = _PASSWORD_SEGMENT.sub("", pattern)

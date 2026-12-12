@@ -164,6 +164,27 @@ def _as_str_list(raw: Any) -> list[str]:
     return [item.strip() for item in raw if isinstance(item, str) and item.strip()]
 
 
+def _as_replace_pairs(raw: Any) -> list[tuple[str, str]]:
+    """把「文件名替换规则」的一行一条 ``原词=替换词`` 收敛成 ``(原词, 替换词)``。
+
+    没有等号的行、原词为空的行都跳过（新加还没填的条目就是空的）；替换词可以为空，
+    表示把命中的词删掉。同一个原词出现多次时由调用方按「后写的为准」处理。
+    """
+    if not isinstance(raw, list):
+        return []
+    pairs: list[tuple[str, str]] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        source, separator, target = item.partition("=")
+        if not separator:
+            continue
+        source = source.strip()
+        if source:
+            pairs.append((source, target.strip()))
+    return pairs
+
+
 def _as_choice_list(
     raw: Any, allowed: tuple[str, ...], default: tuple[str, ...]
 ) -> list[str]:
@@ -198,6 +219,9 @@ class PluginSettings:
     filename_template: str = DEFAULT_FILENAME_TEMPLATE
     filename_custom: str = ""
     filename_max_length: int = DEFAULT_FILENAME_MAX_LENGTH
+    # 文件名替换：总开关 + 「原词 → 替换词」条目（初始词表来自 schema 默认值）
+    filename_sanitize: bool = True
+    filename_replace: list[tuple[str, str]] = field(default_factory=list)
     auto_delete_after_send: bool = True
     upload_to_group_file: bool = True
     group_file_folder: str = DEFAULT_GROUP_FILE_FOLDER
@@ -398,6 +422,8 @@ class PluginSettings:
             FILENAME_LENGTH_RANGE[0] <= filename_max_length <= FILENAME_LENGTH_RANGE[1]
         ):
             filename_max_length = DEFAULT_FILENAME_MAX_LENGTH
+        filename_sanitize = _as_bool(packing.get("filename_sanitize"), True)
+        filename_replace = _as_replace_pairs(packing.get("filename_replace"))
 
         return cls(
             whitelist=_as_str_list(access.get("whitelist")),
@@ -426,6 +452,8 @@ class PluginSettings:
             filename_template=filename_template,
             filename_custom=_as_str(packing.get("filename_custom")),
             filename_max_length=filename_max_length,
+            filename_sanitize=filename_sanitize,
+            filename_replace=filename_replace,
             auto_delete_after_send=_as_bool(
                 packing.get("auto_delete_after_send"), True
             ),

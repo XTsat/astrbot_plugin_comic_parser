@@ -304,7 +304,7 @@ Off by default; AI-triggered downloads obey the same whitelist / blacklist, work
 ### Packing and delivery
 
 <details>
-<summary>Packing and delivery (11 options)</summary>
+<summary>Packing and delivery (13 options)</summary>
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
@@ -313,6 +313,8 @@ Off by default; AI-triggered downloads obey the same whitelist / blacklist, work
 | Filename template (`filename_template`) | string | id_short_title | Naming rule: "[short ID]title", "[ID]title", "title[ID]", "ID only", "title only", "custom" and the "+password" variants that put the password into the filename |
 | Filename length limit (`filename_max_length`) | int | 100 | Maximum characters in the output filename; longer titles are shortened, and CJK titles are additionally capped by UTF-8 bytes |
 | Custom filename template (`filename_custom`) | string | empty | Only used when "Filename template" is "custom", e.g. `{title}-{id_short}`; placeholders: `{title}`, `{id}` (full ID), `{id_short}` (short ID), `{author}` and `{password}` |
+| Enable filename replacement (`filename_sanitize`) | bool | true | Master switch: turning it off disables the whole replacement table while the list stays intact, so it can be switched back on at any time instead of deleting rows |
+| Filename replacement rules (`filename_replace`) | list | built-in table | One `source=replacement` per line (e.g. `触手=藤蔓`), pre-filled with harmless wording for common adult-oriented words; edit row by row or paste many lines at once for batch import, and an empty replacement deletes the word. Only the title and author are rewritten, never the work ID or password |
 | Upload to group files (`upload_to_group_file`) | bool | true | After a group download the file goes into the target folder; group chats + OneBot only |
 | Group file folder (`group_file_folder`) | string | 漫画 | Target folder name (case-insensitive); empty means the group file root |
 | Auto-create group folder (`group_file_create_folder`) | bool | true | Create the folder when missing (bot must be admin/owner), else fall back to the root |
@@ -500,7 +502,7 @@ Tune it from the plugin details page: the "Comic Downloader Panel → Censoring 
 
 ### Troubleshooting
 
-**"Upload to group files" is on, yet the file arrives in chat or lands in the group file root?** Either the protocol backend cannot read the plugin's temp file (not the same machine or mounted directory), or the bot has no upload permission / the group has no target folder and one cannot be created (that needs admin or owner). The file is then sent in chat or to the root instead. QQ also moderates group file **names**: a sensitive word fails the whole upload (error code -134), so the plugin retries once with a neutral name containing only the ID and reports the reason if it still fails.
+**"Upload to group files" is on, yet the file arrives in chat or lands in the group file root?** Either the protocol backend cannot read the plugin's temp file (not the same machine or mounted directory), or the bot has no upload permission / the group has no target folder and one cannot be created (that needs admin or owner). The file is then sent in chat or to the root instead. QQ also moderates group file **names**: a sensitive word fails the whole upload (error code -134). The plugin first swaps common flagged words in the filename for harmless wording (adjustable or disable-able under "Packing and delivery"); if it is still rejected it retries once with a neutral name containing only the ID and reports the reason if that also fails.
 
 **"Packing component not installed / encryption component not installed"?** The server is missing a dependency (PDF needs `pymupdf`, encryption needs `pyzipper`), not this work: the plugin stops **before** downloading anything, so you never burn a whole download. To get a file right away, append `zip` to the command (e.g. `/comic retry zip`); for PDF ask an admin to install the dependency and reload the plugin.
 

@@ -3,6 +3,7 @@
 from .filename import (
     build_fallback_name,
     build_package_name,
+    build_replace_rules,
     resolve_template,
     sanitize_filename,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "AI_MARK_BADGE",
     "build_fallback_name",
     "build_package_name",
+    "build_replace_rules",
     "cjk_available",
     "describe_pack_format",
     "find_existing_image",
